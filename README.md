@@ -37,6 +37,7 @@ manifest.json          Extension manifest (MV3)
 background.js          Service worker: forwards explanation requests to the backend
 content/content.js     Injects the button and panel, reads the problem, watches URL changes
 content/injected.js    Runs inside the page to read the code from the Monaco editor
+content/render.js      Shows the AI answer as formatted text and code boxes (never as raw HTML)
 content/panel.css      Styles, all prefixed with "cw-"
 utils/api.js           Calls the backend (the Worker URL is set here)
 backend/src/index.js   Cloudflare Worker: prompts, Gemini call, CORS, rate limit
@@ -96,6 +97,10 @@ Each level has its own prompt, and SQL problems have their own set. All of them 
 
 | Level | DSA problems | SQL problems |
 | --- | --- | --- |
-| Hint | One nudge, no code, no algorithm name, under 80 words | Which concept to think about (JOIN type, GROUP BY + HAVING, subquery, window function), no query, under 80 words |
-| Approach | The idea and the data structure, no full code, under 150 words | The logic step by step in plain words, which tables to combine and how, no full query, under 150 words |
-| Full | Step-by-step walkthrough with complexity, under 300 words | The complete query for the selected dialect, explained clause by clause, plus common mistakes (NULL handling, duplicates, LEFT vs INNER JOIN) |
+| Hint | One nudge (a guiding question or an observation) in 2-3 sentences, about 40 words. No code, no strategy, no data structure or algorithm name, no greeting | Same shape, pointing at the one concept to think about (JOIN type, GROUP BY + HAVING, subquery, window function). No query |
+| Approach | The idea and the data structure, no code, under 150 words | The logic step by step in plain words, which tables to combine and how, no query, under 150 words |
+| Full | Idea, step-by-step explanation, time and space complexity, then the complete solution in the selected language with the editor's class/function signature | Idea, clause-by-clause explanation, common mistakes (NULL handling, duplicates, LEFT vs INNER JOIN), then the complete query in the selected dialect |
+
+A full walkthrough always ends with the complete code in one code block (under 300 words before it). Pandas gets a full Python function; Shell, Concurrency and JavaScript problems get a full solution in the selected language. If the language could not be detected, the code is Python (or MySQL for SQL problems) and the answer says so.
+
+The panel shows answers as paragraphs, bold text, lists and code boxes with a Copy button.

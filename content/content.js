@@ -503,8 +503,20 @@
     const output = document.getElementById(OUTPUT_ID);
     if (!output) return;
     output.textContent = text;
+    output.classList.remove('cw-answer');
     output.classList.toggle('cw-loading', state === 'loading');
     output.classList.toggle('cw-error', state === 'error');
+  }
+
+  // Shows the AI's answer with formatting (bold, lists, code boxes).
+  // cwRenderAnswer lives in content/render.js and never inserts raw HTML.
+  function showAnswer(text) {
+    const output = document.getElementById(OUTPUT_ID);
+    if (!output) return;
+    setOutput('');
+    output.classList.add('cw-answer');
+    cwRenderAnswer(output, text);
+    output.scrollTop = 0;
   }
 
   // Greys out the level buttons while an explanation is on its way.
@@ -570,7 +582,7 @@
       setOutput(`Thinking about your ${level.label.toLowerCase()}...`, 'loading');
       const text = await requestExplanation(context, level);
       if (isStale(context.slug)) return;
-      setOutput(text);
+      showAnswer(text);
     } catch (error) {
       if (request !== latestRequest) return;
       warn(error.message);

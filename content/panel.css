@@ -28,9 +28,9 @@
   right: 24px;
   bottom: 76px;
   z-index: 2147483647;
-  width: 360px;
+  width: 420px;
   max-width: calc(100vw - 48px);
-  max-height: 60vh;
+  max-height: 70vh;
   flex-direction: column;
   box-sizing: border-box;
   border: 1px solid #3a3a3a;
@@ -128,6 +128,100 @@
   overflow-y: auto;
   color: #cfcfcf;
   white-space: pre-wrap;
+}
+
+/* ---------- Formatted AI answer (built by content/render.js) ---------- */
+#cw-output.cw-answer {
+  white-space: normal;
+}
+
+#cw-output.cw-answer p {
+  margin: 0 0 10px;
+  white-space: pre-wrap; /* keep the AI's own line breaks inside a paragraph */
+}
+
+#cw-output.cw-answer .cw-heading,
+#cw-output.cw-answer strong {
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+#cw-output.cw-answer ul,
+#cw-output.cw-answer ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+#cw-output.cw-answer ul {
+  list-style: disc;
+}
+
+#cw-output.cw-answer ol {
+  list-style: decimal;
+}
+
+#cw-output.cw-answer li {
+  margin-bottom: 4px;
+}
+
+#cw-output.cw-answer .cw-inline-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #2f2f2f;
+  color: #ffd08a;
+  font: 12px/1.4 Consolas, Menlo, Monaco, "Courier New", monospace;
+}
+
+/* Code box with a Copy button */
+#cw-output.cw-answer .cw-code {
+  margin: 0 0 10px;
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  background: #121212;
+  overflow: hidden;
+}
+
+#cw-output.cw-answer .cw-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid #3a3a3a;
+  background: #1a1a1a;
+  color: #a0a0a0;
+  font-size: 12px;
+}
+
+#cw-output.cw-answer .cw-copy {
+  padding: 3px 10px;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  background: #2a2a2a;
+  color: #e6e6e6;
+  font: inherit;
+  cursor: pointer;
+}
+
+#cw-output.cw-answer .cw-copy:hover {
+  border-color: #ffa116;
+}
+
+#cw-output.cw-answer pre {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto; /* long lines scroll sideways instead of wrapping */
+  background: transparent;
+  color: #e6e6e6;
+  font: 12px/1.5 Consolas, Menlo, Monaco, "Courier New", monospace;
+  white-space: pre;
+  tab-size: 4;
+}
+
+#cw-output.cw-answer pre code {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  white-space: inherit;
 }
 
 #cw-output.cw-loading {
