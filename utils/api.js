@@ -4,7 +4,7 @@
 
 // Address of your deployed Worker, without a slash at the end.
 // "npx wrangler deploy" prints it, e.g. https://codewhisper.your-name.workers.dev
-const CW_BACKEND_URL = 'PASTE_YOUR_WORKER_URL_HERE';
+const CW_BACKEND_URL = 'https://codewhisper.rachit-dev.workers.dev';
 
 // Give up if the backend has not answered after this long (ms).
 const CW_REQUEST_TIMEOUT = 30000;

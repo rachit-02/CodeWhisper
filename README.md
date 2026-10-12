@@ -14,7 +14,7 @@ The extension reads the problem and your code from the page and sends them to a 
 
 - [x] **Phase 1 - Skeleton:** manifest, floating button, dark panel with 3 level buttons, URL change handling
 - [x] **Phase 2 - Read the page:** problem title, description, language, editor code; SQL problems also get their table schema
-- [ ] **Phase 3 - Backend + AI:** Cloudflare Worker calling Gemini, one prompt per level
+- [x] **Phase 3 - Backend + AI:** Cloudflare Worker calling Gemini, one prompt per level
 - [ ] **Phase 4 - Voice:** speak the explanation, play/pause/stop/speed
 - [ ] **Phase 5 - Polish:** sentence highlighting, settings popup, light/dark theme
 - [ ] **Phase 6 - Explain my mistake:** "Why did this fail?" after a failed submission
