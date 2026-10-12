@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Secrets - never commit these
+.env
+.env.*
+.dev.vars
+
+# Build / tooling output
+.wrangler/
+dist/
+
+# OS files
+.DS_Store
+Thumbs.db

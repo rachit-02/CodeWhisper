@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "CodeWhisper",
+  "version": "0.1.0",
+  "description": "Friendly spoken explanations for LeetCode problems: hint, approach, or full walkthrough.",
+  "content_scripts": [
+    {
+      "matches": ["https://leetcode.com/*"],
+      "js": ["content/content.js"],
+      "css": ["content/panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

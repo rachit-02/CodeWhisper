@@ -1,0 +1,112 @@
+/* CodeWhisper styles. Everything is prefixed with "cw-" so it cannot
+   clash with LeetCode's own classes. */
+
+/* ---------- Floating "Explain" button ---------- */
+#cw-explain-btn {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 2147483646;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 999px;
+  background: #ffa116;
+  color: #1a1a1a;
+  font: 600 14px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+#cw-explain-btn:hover {
+  background: #ffb84d;
+}
+
+/* ---------- Panel ---------- */
+#cw-panel {
+  display: none; /* shown by adding the cw-open class */
+  position: fixed;
+  right: 24px;
+  bottom: 76px;
+  z-index: 2147483647;
+  width: 360px;
+  max-width: calc(100vw - 48px);
+  max-height: 60vh;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid #3a3a3a;
+  border-radius: 12px;
+  background: #1e1e1e;
+  color: #e6e6e6;
+  font: 400 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+#cw-panel.cw-open {
+  display: flex;
+}
+
+#cw-panel .cw-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid #3a3a3a;
+}
+
+#cw-panel .cw-title {
+  font-weight: 600;
+  color: #ffa116;
+}
+
+#cw-panel .cw-close {
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: #a0a0a0;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#cw-panel .cw-close:hover {
+  color: #ffffff;
+}
+
+/* ---------- Level buttons ---------- */
+#cw-panel .cw-levels {
+  display: flex;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+#cw-panel .cw-level {
+  flex: 1;
+  padding: 8px 6px;
+  border: 1px solid #4a4a4a;
+  border-radius: 8px;
+  background: #2a2a2a;
+  color: #e6e6e6;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#cw-panel .cw-level:hover {
+  border-color: #ffa116;
+}
+
+#cw-panel .cw-level.cw-active {
+  border-color: #ffa116;
+  background: #ffa116;
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+/* ---------- Output ---------- */
+#cw-output {
+  padding: 4px 14px 14px;
+  overflow-y: auto;
+  color: #cfcfcf;
+  white-space: pre-wrap;
+}
