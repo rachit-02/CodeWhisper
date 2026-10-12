@@ -33,13 +33,44 @@ After changing the code, click the reload icon on the CodeWhisper card in `chrom
 ## Project layout
 
 ```
-manifest.json         Extension manifest (MV3)
-content/content.js    Injects the button and panel, reads the problem, watches URL changes
-content/injected.js   Runs inside the page to read the code from the Monaco editor
-content/panel.css     Styles, all prefixed with "cw-"
+manifest.json          Extension manifest (MV3)
+background.js          Service worker: forwards explanation requests to the backend
+content/content.js     Injects the button and panel, reads the problem, watches URL changes
+content/injected.js    Runs inside the page to read the code from the Monaco editor
+content/panel.css      Styles, all prefixed with "cw-"
+utils/api.js           Calls the backend (the Worker URL is set here)
+backend/src/index.js   Cloudflare Worker: prompts, Gemini call, CORS, rate limit
+backend/wrangler.toml  Worker settings (name, rate limit)
 ```
 
-More files (`utils/`, `popup/`, `backend/`) arrive in later phases.
+More files (`utils/speech.js`, `popup/`) arrive in later phases.
+
+## Backend setup (Cloudflare Worker)
+
+The extension never sees the Gemini API key. It talks to a small Cloudflare Worker, and the Worker holds the key as a secret.
+
+You need Node.js, a Cloudflare account and a Gemini API key (from <https://aistudio.google.com/apikey>). Run these in the `backend` folder:
+
+1. `npm install`
+2. `npx wrangler login` - opens the browser; click **Allow**.
+3. `npx wrangler deploy` - prints your Worker URL, e.g. `https://codewhisper.your-name.workers.dev`.
+4. `npx wrangler secret put GEMINI_API_KEY` - paste the key when asked (it is not shown as you type).
+5. Open the Worker URL in a browser. You should see `{"ok":true,"model":"..."}`.
+6. Put the Worker URL in `CW_BACKEND_URL` at the top of `utils/api.js`, then reload the extension.
+
+Never put the key in a file that gets committed. For local runs (`npm run dev`), copy `.dev.vars.example` to `.dev.vars`, which is ignored by git.
+
+Things you can change at the top of `backend/src/index.js`: `GEMINI_MODEL` (which model answers) and `THINKING_LEVEL`. The rate limit (10 requests per minute per IP address) is in `backend/wrangler.toml`. Run `npx wrangler deploy` again after any change. `npm run logs` shows live Worker logs when something fails.
+
+### API
+
+`POST /explain` with JSON `{ title, description, code, language, level, lang, problemType, schema }` returns `{ text }`, or `{ error }` with an error status.
+
+- `level`: `hint`, `approach` or `full`
+- `lang`: `english` or `hinglish`
+- `problemType`: `dsa` or `sql`; `schema` is the plain-text table schema for SQL problems
+
+Only requests from a Chrome extension origin are accepted.
 
 ## What the extension reads from the page
 
@@ -59,10 +90,12 @@ A problem counts as `sql` when the selected language is MySQL, MS SQL Server, Or
 
 If LeetCode changes its layout and something stops being read, fix the `SELECTORS` object at the top of `content/content.js`. The console warnings (prefixed `[CodeWhisper]`) say which selector failed.
 
-## Notes for Phase 3: SQL problems need their own prompts
+## Prompts
 
-When `problemType` is `"sql"`, the backend must use a separate set of prompts, and must be sent `schema.text` and the dialect (`language`) along with the description:
+Each level has its own prompt, and SQL problems have their own set. All of them use a friendly "senior explaining to a junior" tone, in English or Hinglish. They live in `LEVEL_RULES` in `backend/src/index.js`.
 
-- **Hint:** which concept to think about (JOIN type, GROUP BY + HAVING, subquery, window function). No query.
-- **Approach:** the logic step by step in plain words, which tables to combine and how. No full query.
-- **Full:** the complete query for the selected dialect, explained clause by clause, plus common mistakes (NULL handling, duplicates, LEFT vs INNER JOIN).
+| Level | DSA problems | SQL problems |
+| --- | --- | --- |
+| Hint | One nudge, no code, no algorithm name, under 80 words | Which concept to think about (JOIN type, GROUP BY + HAVING, subquery, window function), no query, under 80 words |
+| Approach | The idea and the data structure, no full code, under 150 words | The logic step by step in plain words, which tables to combine and how, no full query, under 150 words |
+| Full | Step-by-step walkthrough with complexity, under 300 words | The complete query for the selected dialect, explained clause by clause, plus common mistakes (NULL handling, duplicates, LEFT vs INNER JOIN) |

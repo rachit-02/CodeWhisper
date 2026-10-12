@@ -1,0 +1,18 @@
+# Cloudflare Worker settings for the CodeWhisper backend.
+# The Gemini API key is NOT in this file. It is stored as a secret with:
+#   npx wrangler secret put GEMINI_API_KEY
+
+name = "codewhisper"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# Simple rate limit: each IP address may make `limit` requests per `period`
+# seconds (period must be 10 or 60). Used as env.RATE_LIMITER in the Worker.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60

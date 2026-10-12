@@ -1,0 +1,15 @@
+{
+  "name": "codewhisper-backend",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that turns a LeetCode problem into a friendly explanation using Gemini.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "logs": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.36.0"
+  }
+}

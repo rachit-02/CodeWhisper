@@ -1,0 +1,4 @@
+# Only needed for running the Worker on your own computer (npm run dev).
+# Copy this file to ".dev.vars" and put your real key in the copy.
+# ".dev.vars" is in .gitignore - never commit it.
+GEMINI_API_KEY=paste-your-key-here

@@ -55,8 +55,22 @@
 }
 
 #cw-panel .cw-title {
+  margin-right: auto; /* pushes the language picker and close button right */
   font-weight: 600;
   color: #ffa116;
+}
+
+/* Explanation language picker (English / Hinglish) */
+#cw-panel .cw-lang {
+  margin-right: 8px;
+  padding: 3px 6px;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  background: #2a2a2a;
+  color: #e6e6e6;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 #cw-panel .cw-close {
@@ -96,6 +110,11 @@
   border-color: #ffa116;
 }
 
+#cw-panel .cw-level:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 #cw-panel .cw-level.cw-active {
   border-color: #ffa116;
   background: #ffa116;
@@ -109,4 +128,13 @@
   overflow-y: auto;
   color: #cfcfcf;
   white-space: pre-wrap;
+}
+
+#cw-output.cw-loading {
+  color: #a0a0a0;
+  font-style: italic;
+}
+
+#cw-output.cw-error {
+  color: #ff8a80;
 }

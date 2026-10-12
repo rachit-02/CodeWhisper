@@ -70,8 +70,13 @@
     { id: 'full', label: 'Full walkthrough' },
   ];
 
+  // Languages the explanation can be written in (value is sent to the backend).
+  const EXPLANATION_LANGUAGES = [
+    { id: 'english', label: 'English' },
+    { id: 'hinglish', label: 'Hinglish' },
+  ];
+
   const DEFAULT_OUTPUT = 'Pick a level above to get an explanation.';
-  const PREVIEW_LENGTH = 150;
 
   // Message types shared with content/injected.js.
   const CODE_REQUEST_TYPE = 'CW_GET_CODE';
@@ -89,6 +94,9 @@
   // Goes up by one on every level click, so a slow read that finishes after
   // a newer click (or after moving to another problem) can be ignored.
   let latestRequest = 0;
+
+  // Explanation language chosen in the panel ("english" or "hinglish").
+  let selectedLang = EXPLANATION_LANGUAGES[0].id;
 
   function warn(message) {
     console.warn(`${LOG_PREFIX} ${message}`);
@@ -446,9 +454,21 @@
     const panel = el('div');
     panel.id = PANEL_ID;
 
-    // Header: title + close button
+    // Header: title + explanation language + close button
     const header = el('div', 'cw-header');
     header.appendChild(el('span', 'cw-title', 'CodeWhisper'));
+    const langSelect = el('select', 'cw-lang');
+    langSelect.title = 'Explanation language';
+    for (const lang of EXPLANATION_LANGUAGES) {
+      const option = el('option', '', lang.label);
+      option.value = lang.id;
+      langSelect.appendChild(option);
+    }
+    langSelect.value = selectedLang;
+    langSelect.addEventListener('change', () => {
+      selectedLang = langSelect.value;
+    });
+    header.appendChild(langSelect);
     const close = el('button', 'cw-close', '×');
     close.type = 'button';
     close.title = 'Close';
@@ -478,37 +498,48 @@
     if (panel) panel.classList.toggle('cw-open');
   }
 
-  function setOutput(text) {
+  // Shows text in the output area. state is '' (normal), 'loading' or 'error'.
+  function setOutput(text, state = '') {
     const output = document.getElementById(OUTPUT_ID);
-    if (output) output.textContent = text;
+    if (!output) return;
+    output.textContent = text;
+    output.classList.toggle('cw-loading', state === 'loading');
+    output.classList.toggle('cw-error', state === 'error');
   }
 
-  // "3 lines", "1 line", or '' when there is no code.
-  function describeLines(code) {
-    const count = code.trim() ? code.trim().split('\n').length : 0;
-    if (!count) return '';
-    return count === 1 ? '1 line' : `${count} lines`;
-  }
-
-  // Short summary of what was read, shown in the panel until Phase 3.
-  function formatPreview(context) {
-    const missing = '(not found - see console)';
-    const codeSize = describeLines(context.code);
-    const lines = [`Title: ${context.title || missing}`];
-
-    if (context.problemType === 'sql') {
-      const tableNames = context.schema.tables.map((table) => table.name).join(', ');
-      lines.push(`Dialect: ${context.language || missing}`);
-      lines.push(`Tables: ${tableNames || missing}`);
-      lines.push(`Query: ${codeSize || missing}`);
-    } else {
-      const text = context.description;
-      const preview = text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH)}...` : text;
-      lines.push(`Language: ${context.language || missing}`);
-      lines.push(`Description: ${preview || missing}`);
-      lines.push(`Code: ${codeSize || missing}`);
+  // Greys out the level buttons while an explanation is on its way.
+  function setBusy(busy) {
+    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
+      button.disabled = busy;
     }
-    return lines.join('\n');
+  }
+
+  // Asks the background script (background.js) to call the backend.
+  // Resolves to the explanation text; throws an Error with a message that
+  // can be shown to the user.
+  async function requestExplanation(context, level) {
+    let response;
+    try {
+      response = await chrome.runtime.sendMessage({
+        type: 'CW_EXPLAIN',
+        payload: {
+          title: context.title,
+          description: context.description,
+          code: context.code,
+          language: context.language,
+          problemType: context.problemType,
+          schema: context.schema ? context.schema.text : '',
+          level: level.id,
+          lang: selectedLang,
+        },
+      });
+    } catch (error) {
+      // Happens when the extension was reloaded but this tab was not.
+      throw new Error('CodeWhisper was updated or reloaded. Refresh this page and try again.');
+    }
+    if (!response) throw new Error('No answer from the extension. Reload it in chrome://extensions.');
+    if (!response.ok) throw new Error(response.error);
+    return response.text;
   }
 
   async function onLevelClick(level) {
@@ -518,21 +549,42 @@
     }
 
     const request = ++latestRequest;
-    setOutput('Reading the page...');
+    // True if a newer click happened, or the user moved to another problem,
+    // while we were waiting - the result is then no longer wanted.
+    const isStale = (slug) => request !== latestRequest || slug !== getProblemSlug();
 
-    const context = await getProblemContext();
+    setBusy(true);
+    setOutput('Reading the page...', 'loading');
 
-    // Ignore the result if a newer click happened, or the user moved to
-    // another problem, while we were waiting for the editor code.
-    if (request !== latestRequest || context.slug !== getProblemSlug()) return;
+    try {
+      const context = await getProblemContext();
+      if (isStale(context.slug)) return;
+      console.log(`${LOG_PREFIX} ${level.label} requested with context:`, context);
 
-    console.log(`${LOG_PREFIX} ${level.label} requested with context:`, context);
-    setOutput(formatPreview(context));
+      if (!context.title && !context.description) {
+        throw new Error(
+          'Could not read the problem from this page. Open the Description tab and try again.'
+        );
+      }
+
+      setOutput(`Thinking about your ${level.label.toLowerCase()}...`, 'loading');
+      const text = await requestExplanation(context, level);
+      if (isStale(context.slug)) return;
+      setOutput(text);
+    } catch (error) {
+      if (request !== latestRequest) return;
+      warn(error.message);
+      setOutput(error.message, 'error');
+    } finally {
+      // Only the newest request may switch the buttons back on.
+      if (request === latestRequest) setBusy(false);
+    }
   }
 
   // Clears the output and the selected level (used when the problem changes).
   function resetPanel() {
-    latestRequest++; // drop any read still in progress for the old problem
+    latestRequest++; // drop any request still in progress for the old problem
+    setBusy(false);
     setOutput(DEFAULT_OUTPUT);
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
       button.classList.remove('cw-active');
