@@ -10,7 +10,7 @@
 // ---------- Settings you may want to change ----------
 
 // Which Gemini model writes the explanations.
-const GEMINI_MODEL = 'gemini-3-flash-preview';
+const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
 // How hard the model "thinks" before answering. "low" keeps hints fast.
 const THINKING_LEVEL = 'low';
