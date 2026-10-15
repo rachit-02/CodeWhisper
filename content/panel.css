@@ -351,6 +351,35 @@
   border-color: #4a4a4a;
 }
 
+/* Voice picker */
+#cw-panel .cw-voice-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: #a0a0a0;
+  font-size: 12px;
+}
+
+#cw-panel .cw-voice-select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  background: #2a2a2a;
+  color: #e6e6e6;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#cw-panel .cw-voice-select optgroup,
+#cw-panel .cw-voice-select option {
+  background: #2a2a2a;
+  color: #e6e6e6;
+}
+
 #cw-panel .cw-voice-note {
   margin-top: 6px;
   color: #a0a0a0;

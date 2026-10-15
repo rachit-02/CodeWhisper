@@ -97,7 +97,14 @@ If LeetCode changes its layout and something stops being read, fix the `SELECTOR
 
 **Caching.** Every answer is saved in `chrome.storage.local` (the extension's `storage` permission). The key is problem + level + explanation language, plus the code language for Full walkthrough answers, since only those contain code. Clicking a level that already has an answer shows it instantly with a "cached" label, and **Regenerate** fetches a fresh one and replaces it. Only the latest 200 answers are kept.
 
-**Voice.** Answers are read with the browser's built-in speech (no extra service). An Indian English (en-IN) voice is preferred for both English and Hinglish, falling back to any English voice. Code blocks are never read out; the voice says "The full code is shown below." instead. Complexity is read naturally ("O(n log n)" becomes "O of n log n"). The text is spoken one sentence at a time, and the sentence being read is highlighted.
+**Voice.** Answers are read with the browser's built-in speech (no extra service). Voices are chosen automatically:
+
+- **Hinglish:** Google हिन्दी (hi-IN), then an Indian English (en-IN) voice, then any English voice.
+- **English:** an Indian English (en-IN) voice, then Google हिन्दी, then Google UK English, then any English voice.
+
+The **Voice** dropdown under an answer lists every voice in the browser (Indian and Hindi first) and overrides the automatic choice. The pick is saved in `chrome.storage.sync`, so it follows you to other Chrome browsers you are signed in to. If the picked voice is missing on a computer, the automatic choice is used. The voice in use is logged to the console.
+
+Google's voices are online. If one errors out, or goes silent for too long (it can stop on long text), the extension switches to a voice installed on the computer and repeats the same sentence. Code blocks are never read out; the voice says "The full code is shown below." instead. Complexity is read naturally ("O(n log n)" becomes "O of n log n"). The text is spoken one sentence at a time, and the sentence being read is highlighted.
 
 Speech stops when the panel is closed, another level or Regenerate is clicked, you move to another problem, or the tab is hidden. Error messages are never read aloud.
 

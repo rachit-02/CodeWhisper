@@ -116,6 +116,14 @@
   // Level of the answer on screen (used by the Regenerate button).
   let activeLevel = null;
 
+  // Explanation language of the answer on screen; the voice is chosen for it.
+  let answerLang = EXPLANATION_LANGUAGES[0].id;
+
+  // Voice picked in the panel dropdown ('' = automatic), synced across
+  // the user's Chrome browsers with chrome.storage.sync.
+  const VOICE_STORAGE_KEY = 'cwVoiceURI';
+  let savedVoiceURI = '';
+
   function warn(message) {
     console.warn(`${LOG_PREFIX} ${message}`);
   }
@@ -557,8 +565,66 @@
     }
     voice.appendChild(speeds);
 
-    footer.append(cacheRow, voice, el('div', 'cw-voice-note'));
+    // Voice picker (filled in by fillVoiceSelect once voices have loaded)
+    const voicePicker = el('label', 'cw-voice-picker');
+    const voiceSelect = el('select', 'cw-voice-select');
+    voiceSelect.title = 'Voice used to read answers';
+    voiceSelect.addEventListener('change', () => onVoiceSelected(voiceSelect.value));
+    voicePicker.append(el('span', '', 'Voice'), voiceSelect);
+
+    footer.append(cacheRow, voice, voicePicker, el('div', 'cw-voice-note'));
     return footer;
+  }
+
+  // Lists the browser's voices in the dropdown: "Automatic" first, then
+  // Indian & Hindi voices, other English voices, and everything else.
+  function fillVoiceSelect() {
+    const select = part('.cw-voice-select');
+    if (!select) return;
+    select.textContent = '';
+    const automatic = el('option', '', 'Automatic (best for the language)');
+    automatic.value = '';
+    select.appendChild(automatic);
+
+    const groups = {};
+    for (const voice of cwSpeech.listVoices()) {
+      if (!groups[voice.group]) {
+        groups[voice.group] = el('optgroup');
+        groups[voice.group].label = voice.group;
+        select.appendChild(groups[voice.group]);
+      }
+      const option = el('option', '', `${voice.name} (${voice.lang})`);
+      option.value = voice.voiceURI;
+      groups[voice.group].appendChild(option);
+    }
+
+    // Show the saved voice if this computer has it, otherwise "Automatic".
+    select.value = savedVoiceURI;
+    if (select.value !== savedVoiceURI) select.value = '';
+  }
+
+  function onVoiceSelected(voiceURI) {
+    savedVoiceURI = voiceURI;
+    cwSpeech.setPreferredVoice(voiceURI);
+    chrome.storage.sync.set({ [VOICE_STORAGE_KEY]: voiceURI }).catch((error) => {
+      warn(`Could not save the voice choice: ${error.message}`);
+    });
+  }
+
+  // Loads the saved voice choice and keeps the dropdown in sync with the
+  // browser's voice list (which can change after the page loads).
+  async function setUpVoices() {
+    if (!cwSpeech.isSupported()) return;
+    try {
+      const stored = await chrome.storage.sync.get(VOICE_STORAGE_KEY);
+      savedVoiceURI = stored[VOICE_STORAGE_KEY] || '';
+      cwSpeech.setPreferredVoice(savedVoiceURI);
+    } catch (error) {
+      warn(`Could not load the saved voice choice: ${error.message}`);
+    }
+    await cwSpeech.whenVoicesReady();
+    fillVoiceSelect();
+    cwSpeech.onVoicesChanged(fillVoiceSelect);
   }
 
   function togglePanel() {
@@ -628,12 +694,16 @@
       return;
     }
     const items = speechItems;
-    const started = await cwSpeech.play(items.map((item) => item.text), {
-      onSentence: (index) => highlightSentence(items, index),
-      onStateChange: updateVoiceControls,
-    });
+    const started = await cwSpeech.play(
+      items.map((item) => item.text),
+      {
+        onSentence: (index) => highlightSentence(items, index),
+        onStateChange: updateVoiceControls,
+      },
+      { lang: answerLang }
+    );
     if (!started && items === speechItems) {
-      setVoiceNote('No English voice was found on this computer, so answers are text-only.');
+      setVoiceNote('No suitable voice was found on this computer, so answers are text-only.');
     }
     // The answer changed while the voice list was loading: do not read the old one.
     if (started && items !== speechItems) cwSpeech.stop();
@@ -700,7 +770,7 @@
   // Asks the background script (background.js) to call the backend.
   // Resolves to the explanation text; throws an Error with a message that
   // can be shown to the user.
-  async function requestExplanation(context, level) {
+  async function requestExplanation(context, level, lang) {
     let response;
     try {
       response = await chrome.runtime.sendMessage({
@@ -713,7 +783,7 @@
           problemType: context.problemType,
           schema: context.schema ? context.schema.text : '',
           level: level.id,
-          lang: selectedLang,
+          lang,
         },
       });
     } catch (error) {
@@ -731,6 +801,7 @@
   async function onLevelClick(level, { regenerate = false } = {}) {
     stopSpeaking();
     activeLevel = level;
+    const lang = selectedLang; // the dropdown could change while we wait
 
     // Highlight the clicked level button
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
@@ -759,7 +830,7 @@
       const cacheKey = cwCacheKey({
         slug: context.slug,
         level: level.id,
-        lang: selectedLang,
+        lang,
         language: context.language,
       });
 
@@ -768,16 +839,18 @@
         if (isStale(context.slug)) return;
         if (cachedText) {
           console.log(`${LOG_PREFIX} Showing cached answer (${cacheKey}).`);
+          answerLang = lang;
           showAnswer(cachedText, { cached: true });
           return;
         }
       }
 
       setOutput(`Thinking about your ${level.label.toLowerCase()}...`, 'loading');
-      const text = await requestExplanation(context, level);
+      const text = await requestExplanation(context, level, lang);
       if (isStale(context.slug)) return;
       await cwCacheSet(cacheKey, text);
       if (isStale(context.slug)) return;
+      answerLang = lang;
       showAnswer(text, { cached: false });
     } catch (error) {
       if (request !== latestRequest) return;
@@ -809,6 +882,7 @@
       document.body.appendChild(createPanel());
       setSpeed(speechRate);
       updateVoiceControls(cwSpeech.getState());
+      fillVoiceSelect();
     }
   }
 
@@ -841,4 +915,5 @@
 
   syncWithPage();
   setInterval(syncWithPage, URL_CHECK_INTERVAL);
+  setUpVoices();
 })();
