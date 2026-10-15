@@ -4,15 +4,16 @@
 // answer is spoken one sentence at a time. "Pause" stops the current sentence
 // and "resume" starts that sentence again from its beginning.
 //
-// Google's online voices need internet and sometimes stop mid-way. If one
-// fails (or goes silent), we switch to a voice installed on the computer and
-// carry on from the same sentence.
+// Only voices installed on the computer are chosen automatically. Online
+// voices (like Google's) can still be picked in the panel; if one reports an
+// error, or never finishes a sentence, we switch to a local voice and carry
+// on from the same sentence.
 //
 // Usage (from content.js):
 //   const started = await cwSpeech.play(['First sentence.', 'Second.'], {
 //     onSentence(index) {},   // index of the sentence being spoken, -1 when done
 //     onStateChange(state) {} // 'idle' | 'playing' | 'paused'
-//   }, { lang: 'hinglish' });  // explanation language, used to pick the voice
+//   });
 
 const cwSpeech = (() => {
   const synth = window.speechSynthesis;
@@ -32,7 +33,6 @@ const cwSpeech = (() => {
   let onlineFailed = false; // an online voice failed: prefer local voices from now on
 
   let voice = null; // voice used for the current reading
-  let readingLang = 'english';
   let sentences = [];
   let index = 0;
   let state = 'idle';
@@ -80,48 +80,63 @@ const cwSpeech = (() => {
   }
 
   const langOf = (v) => (v.lang || '').replace('_', '-').toLowerCase();
-  const isGoogleHindi = (v) => langOf(v) === 'hi-in' && /google/i.test(v.name);
   const isIndianEnglish = (v) => langOf(v) === 'en-in';
-  const isGoogleUk = (v) => /google uk english/i.test(v.name);
   const isEnglish = (v) => langOf(v).startsWith('en');
   const isDefaultEnglish = (v) => isEnglish(v) && v.default;
 
-  // Order of preference for each explanation language. Hinglish answers are
-  // Hindi words in Roman letters, which Google's Hindi voice reads well.
-  const PREFERENCES = {
-    hinglish: [isGoogleHindi, isIndianEnglish, isDefaultEnglish, isEnglish],
-    english: [isIndianEnglish, isGoogleHindi, isGoogleUk, isDefaultEnglish, isEnglish],
-  };
+  // Online voices (like Google's) are never chosen automatically: on some
+  // computers they play no sound at all while still reporting that they
+  // spoke, so the failure cannot be detected. Voices installed on the
+  // computer (localService) work offline and reliably.
+  const isLocal = (v) => v.localService === true;
 
-  // Returns the first voice matching the earliest preference, or null.
-  function pickFrom(list, lang) {
-    for (const matches of PREFERENCES[lang] || PREFERENCES.english) {
-      const found = list.find(matches);
+  // Order of preference among local voices, for both English and Hinglish
+  // (Hinglish answers are in Roman letters, so an Indian English voice suits
+  // them): Indian English (e.g. Microsoft Heera/Ravi), then the default
+  // English voice, then any English voice (e.g. Microsoft Zira/David).
+  const PREFERENCES = [isIndianEnglish, isDefaultEnglish, isEnglish];
+
+  // The best local voice, or null if the computer has no English voice.
+  function pickLocal() {
+    const local = voices.filter(isLocal);
+    for (const matches of PREFERENCES) {
+      const found = local.find(matches);
       if (found) return found;
     }
     return null;
   }
 
-  // A voice installed on this computer (works offline), or null.
-  function pickLocal(lang) {
-    return pickFrom(voices.filter((v) => v.localService), lang);
+  // The voice picked in the dropdown, if this computer has it.
+  function pickedVoice() {
+    return (preferredURI && voices.find((v) => v.voiceURI === preferredURI)) || null;
   }
 
-  // The voice to use: the one picked in the dropdown if it exists here,
-  // otherwise the automatic choice for the language.
-  function chooseVoice(lang) {
-    const picked = preferredURI && voices.find((v) => v.voiceURI === preferredURI);
-    if (picked && !(onlineFailed && !picked.localService)) return picked;
-    if (onlineFailed) return pickLocal(lang) || pickFrom(voices, lang);
-    return pickFrom(voices, lang);
+  // The voice to use: the one picked in the dropdown (unless it is an online
+  // voice that already failed), otherwise the automatic local choice.
+  function chooseVoice() {
+    const picked = pickedVoice();
+    if (picked && !(onlineFailed && !isLocal(picked))) return picked;
+    return pickLocal();
   }
 
-  // Voices for the dropdown: Indian and Hindi first, then other English,
-  // then everything else. Each item is { voiceURI, name, lang, group }.
+  // True if the voice picked in the dropdown is an online voice.
+  function isPickedVoiceOnline() {
+    const picked = pickedVoice();
+    return Boolean(picked) && !isLocal(picked);
+  }
+
+  const ONLINE_GROUP = 'Online voices (may not work on all computers)';
+
+  // Voices for the dropdown: local Indian & Hindi voices first, then local
+  // English, other local languages, and finally all online voices.
+  // Each item is { voiceURI, name, lang, group }.
   function listVoices() {
-    const groupOf = (v) =>
-      isIndianEnglish(v) || langOf(v) === 'hi-in' ? 'Indian & Hindi' : isEnglish(v) ? 'English' : 'Other languages';
-    const order = ['Indian & Hindi', 'English', 'Other languages'];
+    const groupOf = (v) => {
+      if (!isLocal(v)) return ONLINE_GROUP;
+      if (isIndianEnglish(v) || langOf(v) === 'hi-in') return 'Indian & Hindi';
+      return isEnglish(v) ? 'English' : 'Other languages';
+    };
+    const order = ['Indian & Hindi', 'English', 'Other languages', ONLINE_GROUP];
     return voices
       .map((v) => ({ voiceURI: v.voiceURI, name: v.name, lang: v.lang, group: groupOf(v) }))
       .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.name.localeCompare(b.name));
@@ -131,7 +146,7 @@ const cwSpeech = (() => {
   function setPreferredVoice(voiceURI) {
     preferredURI = voiceURI || '';
     onlineFailed = false; // give online voices another chance
-    if (state !== 'idle') useVoice(chooseVoice(readingLang));
+    if (state !== 'idle') useVoice(chooseVoice());
   }
 
   function useVoice(next) {
@@ -218,7 +233,7 @@ const cwSpeech = (() => {
   // say the same sentence again; otherwise give up quietly.
   function handleFailure(reason) {
     console.warn(`${LOG_PREFIX} Speech failed (${reason}) with voice ${voice?.name}.`);
-    const local = reason !== 'not-allowed' && voice && !voice.localService ? pickLocal(readingLang) : null;
+    const local = reason !== 'not-allowed' && voice && !isLocal(voice) ? pickLocal() : null;
     if (local) {
       onlineFailed = true;
       silence();
@@ -255,15 +270,14 @@ const cwSpeech = (() => {
   }
 
   // Speaks the list of sentences from the start. Resolves to false (and says
-  // nothing) if speech is unavailable or there is no suitable voice.
-  async function play(list, newHandlers = {}, { lang = 'english' } = {}) {
+  // nothing) if speech is unavailable or there is no usable voice.
+  async function play(list, newHandlers = {}) {
     stop();
     await whenVoicesReady();
-    const chosen = chooseVoice(lang);
+    const chosen = chooseVoice();
     if (!chosen || !list.length) return false;
     voice = null;
     useVoice(chosen); // logs the voice name
-    readingLang = lang;
     handlers = newHandlers;
     sentences = list;
     index = 0;
@@ -302,6 +316,7 @@ const cwSpeech = (() => {
     onVoicesChanged,
     listVoices,
     setPreferredVoice,
+    isPickedVoiceOnline,
     cleanForSpeech,
     play,
     pause,

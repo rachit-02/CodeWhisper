@@ -351,6 +351,28 @@
   border-color: #4a4a4a;
 }
 
+/* "No sound? Try a different voice" link, shown for online voices */
+#cw-panel .cw-voice-hint {
+  display: none;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #ffb84d;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+#cw-panel .cw-voice-hint.cw-visible {
+  display: inline-block;
+}
+
+#cw-panel .cw-voice-hint:hover {
+  color: #ffd08a;
+}
+
 /* Voice picker */
 #cw-panel .cw-voice-picker {
   display: flex;

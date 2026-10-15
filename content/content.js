@@ -116,9 +116,6 @@
   // Level of the answer on screen (used by the Regenerate button).
   let activeLevel = null;
 
-  // Explanation language of the answer on screen; the voice is chosen for it.
-  let answerLang = EXPLANATION_LANGUAGES[0].id;
-
   // Voice picked in the panel dropdown ('' = automatic), synced across
   // the user's Chrome browsers with chrome.storage.sync.
   const VOICE_STORAGE_KEY = 'cwVoiceURI';
@@ -572,17 +569,20 @@
     voiceSelect.addEventListener('change', () => onVoiceSelected(voiceSelect.value));
     voicePicker.append(el('span', '', 'Voice'), voiceSelect);
 
-    footer.append(cacheRow, voice, voicePicker, el('div', 'cw-voice-note'));
+    // Shown when the picked voice is an online one, which is silent on some computers.
+    const voiceHint = smallButton('cw-voice-hint', 'No sound? Try a different voice', '', openVoiceSelect);
+
+    footer.append(cacheRow, voice, voiceHint, voicePicker, el('div', 'cw-voice-note'));
     return footer;
   }
 
-  // Lists the browser's voices in the dropdown: "Automatic" first, then
-  // Indian & Hindi voices, other English voices, and everything else.
+  // Lists the browser's voices in the dropdown: "Automatic" first, then the
+  // installed voices (Indian & Hindi first), then online voices last.
   function fillVoiceSelect() {
     const select = part('.cw-voice-select');
     if (!select) return;
     select.textContent = '';
-    const automatic = el('option', '', 'Automatic (best for the language)');
+    const automatic = el('option', '', 'Automatic (best installed voice)');
     automatic.value = '';
     select.appendChild(automatic);
 
@@ -601,11 +601,30 @@
     // Show the saved voice if this computer has it, otherwise "Automatic".
     select.value = savedVoiceURI;
     if (select.value !== savedVoiceURI) select.value = '';
+    updateVoiceHint();
+  }
+
+  // Shows "No sound? Try a different voice" while an online voice is picked.
+  function updateVoiceHint() {
+    part('.cw-voice-hint')?.classList.toggle('cw-visible', cwSpeech.isPickedVoiceOnline());
+  }
+
+  // Opens the voice dropdown (falls back to focusing it in older Chrome).
+  function openVoiceSelect() {
+    const select = part('.cw-voice-select');
+    if (!select) return;
+    select.focus();
+    try {
+      select.showPicker();
+    } catch (error) {
+      // showPicker is not available; the focused dropdown is the next best thing.
+    }
   }
 
   function onVoiceSelected(voiceURI) {
     savedVoiceURI = voiceURI;
     cwSpeech.setPreferredVoice(voiceURI);
+    updateVoiceHint();
     chrome.storage.sync.set({ [VOICE_STORAGE_KEY]: voiceURI }).catch((error) => {
       warn(`Could not save the voice choice: ${error.message}`);
     });
@@ -694,16 +713,15 @@
       return;
     }
     const items = speechItems;
-    const started = await cwSpeech.play(
-      items.map((item) => item.text),
-      {
-        onSentence: (index) => highlightSentence(items, index),
-        onStateChange: updateVoiceControls,
-      },
-      { lang: answerLang }
-    );
+    const started = await cwSpeech.play(items.map((item) => item.text), {
+      onSentence: (index) => highlightSentence(items, index),
+      onStateChange: updateVoiceControls,
+    });
     if (!started && items === speechItems) {
-      setVoiceNote('No suitable voice was found on this computer, so answers are text-only.');
+      setVoiceNote(
+        'No voice is installed on this computer, so answers are text-only. You can pick an ' +
+        'online voice in the Voice list, or add one in your system speech settings.'
+      );
     }
     // The answer changed while the voice list was loading: do not read the old one.
     if (started && items !== speechItems) cwSpeech.stop();
@@ -839,7 +857,6 @@
         if (isStale(context.slug)) return;
         if (cachedText) {
           console.log(`${LOG_PREFIX} Showing cached answer (${cacheKey}).`);
-          answerLang = lang;
           showAnswer(cachedText, { cached: true });
           return;
         }
@@ -850,7 +867,6 @@
       if (isStale(context.slug)) return;
       await cwCacheSet(cacheKey, text);
       if (isStale(context.slug)) return;
-      answerLang = lang;
       showAnswer(text, { cached: false });
     } catch (error) {
       if (request !== latestRequest) return;
