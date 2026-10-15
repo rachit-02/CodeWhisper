@@ -2,6 +2,8 @@
 // Turns the AI's answer (lightly formatted text) into page elements:
 // paragraphs, **bold**, `inline code`, bullet and numbered lists, and
 // ``` fenced code blocks shown as a code box with a Copy button.
+// Every sentence is wrapped in <span class="cw-sentence"> so the one being
+// read aloud can be highlighted.
 //
 // Safety: the answer is never inserted as HTML. Every piece of text is added
 // with textContent, so anything like <script> or <img onerror=...> in the
@@ -28,6 +30,65 @@ function cwAppendInline(parent, text) {
     } else {
       parent.appendChild(document.createTextNode(piece));
     }
+  }
+}
+
+// Splits text into sentences and the separators between them (spaces or
+// line breaks). A sentence ends at . ! or ? followed by a space, or at a
+// line break - but never inside `code` or **bold**, so those stay whole.
+// Returns [{ text, isSentence }].
+function cwSplitSentences(text) {
+  const pieces = [];
+  let start = 0;
+  let inCode = false;
+  let inBold = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+
+    // Track whether we are inside `code` or **bold**.
+    if (char === '`') {
+      inCode = !inCode;
+    } else if (!inCode && char === '*' && text[i + 1] === '*') {
+      inBold = !inBold;
+      i++; // skip the second *
+    }
+    if (inCode || inBold) continue;
+
+    // Where does a sentence end? Either at a line break, or after . ! ?
+    // (possibly followed by a closing ` or **) when a space comes next.
+    let end = -1;
+    if (char === '\n') {
+      end = i;
+    } else if (i + 1 >= text.length || /\s/.test(text[i + 1])) {
+      const before = text.slice(start, i + 1).replace(/(\*\*|`)$/, '');
+      if (/[.!?]$/.test(before)) end = i + 1;
+    }
+    if (end === -1) continue;
+
+    // Cut the sentence, then the whitespace after it.
+    let next = end;
+    while (next < text.length && /\s/.test(text[next])) next++;
+    pieces.push({ text: text.slice(start, end), isSentence: true });
+    if (next > end) pieces.push({ text: text.slice(end, next), isSentence: false });
+    start = next;
+    i = next - 1;
+  }
+  if (start < text.length) pieces.push({ text: text.slice(start), isSentence: true });
+  return pieces.filter((piece) => piece.text);
+}
+
+// Adds text to `parent`, with each sentence in its own span.
+function cwAppendSentences(parent, text) {
+  for (const piece of cwSplitSentences(text)) {
+    if (!piece.isSentence || !piece.text.trim()) {
+      parent.appendChild(document.createTextNode(piece.text));
+      continue;
+    }
+    const span = document.createElement('span');
+    span.className = 'cw-sentence';
+    cwAppendInline(span, piece.text);
+    parent.appendChild(span);
   }
 }
 
@@ -132,7 +193,7 @@ function cwRenderAnswer(container, text) {
       const list = document.createElement(itemPattern === BULLET ? 'ul' : 'ol');
       while (i < lines.length && itemPattern.test(lines[i])) {
         const item = document.createElement('li');
-        cwAppendInline(item, lines[i].match(itemPattern)[1]);
+        cwAppendSentences(item, lines[i].match(itemPattern)[1]);
         list.appendChild(item);
         i++;
       }
@@ -145,7 +206,7 @@ function cwRenderAnswer(container, text) {
     if (heading) {
       const paragraph = document.createElement('p');
       paragraph.className = 'cw-heading';
-      cwAppendInline(paragraph, heading[1].replace(/\*\*/g, ''));
+      cwAppendSentences(paragraph, heading[1].replace(/\*\*/g, ''));
       container.appendChild(paragraph);
       i++;
       continue;
@@ -158,7 +219,7 @@ function cwRenderAnswer(container, text) {
       i++;
     }
     const paragraph = document.createElement('p');
-    cwAppendInline(paragraph, paragraphLines.join('\n'));
+    cwAppendSentences(paragraph, paragraphLines.join('\n'));
     container.appendChild(paragraph);
   }
 }

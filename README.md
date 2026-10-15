@@ -15,7 +15,7 @@ The extension reads the problem and your code from the page and sends them to a 
 - [x] **Phase 1 - Skeleton:** manifest, floating button, dark panel with 3 level buttons, URL change handling
 - [x] **Phase 2 - Read the page:** problem title, description, language, editor code; SQL problems also get their table schema
 - [x] **Phase 3 - Backend + AI:** Cloudflare Worker calling Gemini, one prompt per level
-- [ ] **Phase 4 - Voice:** speak the explanation, play/pause/stop/speed
+- [x] **Phase 4 - Voice + caching:** answers cached locally; spoken sentence by sentence with play/pause/stop/replay, speed, auto-play and highlighting
 - [ ] **Phase 5 - Polish:** sentence highlighting, settings popup, light/dark theme
 - [ ] **Phase 6 - Explain my mistake:** "Why did this fail?" after a failed submission
 - [ ] **Phase 7 - Publish prep:** error handling, icons, privacy policy, screenshots
@@ -40,11 +40,13 @@ content/injected.js    Runs inside the page to read the code from the Monaco edi
 content/render.js      Shows the AI answer as formatted text and code boxes (never as raw HTML)
 content/panel.css      Styles, all prefixed with "cw-"
 utils/api.js           Calls the backend (the Worker URL is set here)
+utils/cache.js         Saves answers in chrome.storage.local (latest 200)
+utils/speech.js        Reads answers aloud, one sentence at a time (Web Speech API)
 backend/src/index.js   Cloudflare Worker: prompts, Gemini call, CORS, rate limit
 backend/wrangler.toml  Worker settings (name, rate limit)
 ```
 
-More files (`utils/speech.js`, `popup/`) arrive in later phases.
+The settings popup (`popup/`) arrives in Phase 5.
 
 ## Backend setup (Cloudflare Worker)
 
@@ -90,6 +92,14 @@ Only requests from a Chrome extension origin are accepted.
 A problem counts as `sql` when the selected language is MySQL, MS SQL Server, Oracle or PostgreSQL, or when LeetCode's category for it is Database.
 
 If LeetCode changes its layout and something stops being read, fix the `SELECTORS` object at the top of `content/content.js`. The console warnings (prefixed `[CodeWhisper]`) say which selector failed.
+
+## Caching and voice
+
+**Caching.** Every answer is saved in `chrome.storage.local` (the extension's `storage` permission). The key is problem + level + explanation language, plus the code language for Full walkthrough answers, since only those contain code. Clicking a level that already has an answer shows it instantly with a "cached" label, and **Regenerate** fetches a fresh one and replaces it. Only the latest 200 answers are kept.
+
+**Voice.** Answers are read with the browser's built-in speech (no extra service). An Indian English (en-IN) voice is preferred for both English and Hinglish, falling back to any English voice. Code blocks are never read out; the voice says "The full code is shown below." instead. Complexity is read naturally ("O(n log n)" becomes "O of n log n"). The text is spoken one sentence at a time, and the sentence being read is highlighted.
+
+Speech stops when the panel is closed, another level or Regenerate is clicked, you move to another problem, or the tab is hidden. Error messages are never read aloud.
 
 ## Prompts
 

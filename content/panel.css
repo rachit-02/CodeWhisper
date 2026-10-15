@@ -224,6 +224,17 @@
   white-space: inherit;
 }
 
+/* Sentence currently being read aloud */
+#cw-output.cw-answer .cw-sentence.cw-speaking {
+  border-radius: 3px;
+  background: rgba(255, 161, 22, 0.22);
+  color: #ffffff;
+}
+
+#cw-output.cw-answer .cw-code.cw-speaking {
+  border-color: #ffa116;
+}
+
 #cw-output.cw-loading {
   color: #a0a0a0;
   font-style: italic;
@@ -231,4 +242,121 @@
 
 #cw-output.cw-error {
   color: #ff8a80;
+}
+
+/* ---------- Auto-play toggle (header) ---------- */
+#cw-panel .cw-autoplay {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+  color: #a0a0a0;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+#cw-panel .cw-autoplay input {
+  margin: 0;
+  accent-color: #ffa116;
+  cursor: pointer;
+}
+
+/* ---------- Footer: cached label + voice controls ---------- */
+#cw-panel .cw-footer {
+  display: none; /* shown (cw-visible) once an answer is on screen */
+  padding: 8px 14px 10px;
+  border-top: 1px solid #3a3a3a;
+}
+
+#cw-panel .cw-footer.cw-visible {
+  display: block;
+}
+
+#cw-panel .cw-cache-row {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+#cw-panel .cw-cache-row.cw-visible {
+  display: flex;
+}
+
+#cw-panel .cw-cached-label {
+  padding: 1px 8px;
+  border: 1px solid #4a4a4a;
+  border-radius: 999px;
+  color: #a0a0a0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+#cw-panel .cw-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#cw-panel .cw-speeds {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+#cw-panel .cw-regenerate,
+#cw-panel .cw-play,
+#cw-panel .cw-stop,
+#cw-panel .cw-replay,
+#cw-panel .cw-speed {
+  padding: 4px 9px;
+  border: 1px solid #4a4a4a;
+  border-radius: 6px;
+  background: #2a2a2a;
+  color: #e6e6e6;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+#cw-panel .cw-speed {
+  padding: 4px 6px;
+}
+
+#cw-panel .cw-regenerate:hover,
+#cw-panel .cw-play:hover,
+#cw-panel .cw-stop:hover,
+#cw-panel .cw-replay:hover,
+#cw-panel .cw-speed:hover {
+  border-color: #ffa116;
+}
+
+#cw-panel .cw-speed.cw-active {
+  border-color: #ffa116;
+  background: #ffa116;
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+#cw-panel .cw-footer button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#cw-panel .cw-footer button:disabled:hover {
+  border-color: #4a4a4a;
+}
+
+#cw-panel .cw-voice-note {
+  margin-top: 6px;
+  color: #a0a0a0;
+  font-size: 12px;
+}
+
+#cw-panel .cw-voice-note:empty {
+  display: none;
 }

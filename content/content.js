@@ -98,6 +98,24 @@
   // Explanation language chosen in the panel ("english" or "hinglish").
   let selectedLang = EXPLANATION_LANGUAGES[0].id;
 
+  // ---------- Voice settings ----------
+
+  // Reading speeds offered in the panel.
+  const SPEEDS = [0.75, 1, 1.25, 1.5];
+
+  // Said once instead of reading out code blocks.
+  const CODE_SPOKEN_TEXT = 'The full code is shown below.';
+
+  // Read new answers aloud as soon as they appear (the panel's checkbox).
+  let autoPlayVoice = true;
+  let speechRate = 1;
+
+  // What the voice reads for the answer on screen: [{ text, element }].
+  let speechItems = [];
+
+  // Level of the answer on screen (used by the Regenerate button).
+  let activeLevel = null;
+
   function warn(message) {
     console.warn(`${LOG_PREFIX} ${message}`);
   }
@@ -442,6 +460,11 @@
     return node;
   }
 
+  // Finds an element inside our panel.
+  function part(selector) {
+    return document.querySelector(`#${PANEL_ID} ${selector}`);
+  }
+
   function createButton() {
     const button = el('button', '', 'Explain');
     button.id = BUTTON_ID;
@@ -450,13 +473,33 @@
     return button;
   }
 
+  function smallButton(className, text, title, onClick) {
+    const button = el('button', className, text);
+    button.type = 'button';
+    if (title) button.title = title;
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
   function createPanel() {
     const panel = el('div');
     panel.id = PANEL_ID;
 
-    // Header: title + explanation language + close button
+    // Header: title + auto-play toggle + explanation language + close button
     const header = el('div', 'cw-header');
     header.appendChild(el('span', 'cw-title', 'CodeWhisper'));
+
+    const autoPlay = el('label', 'cw-autoplay');
+    autoPlay.title = 'Read new answers aloud automatically';
+    const autoPlayBox = el('input');
+    autoPlayBox.type = 'checkbox';
+    autoPlayBox.checked = autoPlayVoice;
+    autoPlayBox.addEventListener('change', () => {
+      autoPlayVoice = autoPlayBox.checked;
+    });
+    autoPlay.append(autoPlayBox, document.createTextNode(' Auto-play voice'));
+    header.appendChild(autoPlay);
+
     const langSelect = el('select', 'cw-lang');
     langSelect.title = 'Explanation language';
     for (const lang of EXPLANATION_LANGUAGES) {
@@ -469,19 +512,13 @@
       selectedLang = langSelect.value;
     });
     header.appendChild(langSelect);
-    const close = el('button', 'cw-close', '×');
-    close.type = 'button';
-    close.title = 'Close';
-    close.addEventListener('click', togglePanel);
-    header.appendChild(close);
+    header.appendChild(smallButton('cw-close', '×', 'Close', togglePanel));
 
     // Level buttons: Hint / Approach / Full walkthrough
     const levels = el('div', 'cw-levels');
     for (const level of LEVELS) {
-      const button = el('button', 'cw-level', level.label);
-      button.type = 'button';
+      const button = smallButton('cw-level', level.label, '', () => onLevelClick(level));
       button.dataset.level = level.id;
-      button.addEventListener('click', () => onLevelClick(level));
       levels.appendChild(button);
     }
 
@@ -489,16 +526,50 @@
     const output = el('div', '', DEFAULT_OUTPUT);
     output.id = OUTPUT_ID;
 
-    panel.append(header, levels, output);
+    panel.append(header, levels, output, createFooter());
     return panel;
+  }
+
+  // Footer under the answer: "cached" row and the voice controls.
+  // Hidden until an answer is shown.
+  function createFooter() {
+    const footer = el('div', 'cw-footer');
+
+    const cacheRow = el('div', 'cw-cache-row');
+    cacheRow.append(
+      el('span', 'cw-cached-label', 'cached'),
+      smallButton('cw-regenerate', '↻ Regenerate', 'Ask the AI for a fresh answer', () => {
+        if (activeLevel) onLevelClick(activeLevel, { regenerate: true });
+      })
+    );
+
+    const voice = el('div', 'cw-voice');
+    voice.append(
+      smallButton('cw-play', '▶ Play', 'Play / pause', onPlayPauseClick),
+      smallButton('cw-stop', '■ Stop', 'Stop', stopSpeaking),
+      smallButton('cw-replay', '↺ Replay', 'Read again from the start', startSpeaking)
+    );
+    const speeds = el('div', 'cw-speeds');
+    for (const speed of SPEEDS) {
+      const button = smallButton('cw-speed', `${speed}x`, `Speed ${speed}x`, () => setSpeed(speed));
+      button.dataset.speed = String(speed);
+      speeds.appendChild(button);
+    }
+    voice.appendChild(speeds);
+
+    footer.append(cacheRow, voice, el('div', 'cw-voice-note'));
+    return footer;
   }
 
   function togglePanel() {
     const panel = document.getElementById(PANEL_ID);
-    if (panel) panel.classList.toggle('cw-open');
+    if (!panel) return;
+    const open = panel.classList.toggle('cw-open');
+    if (!open) stopSpeaking();
   }
 
   // Shows text in the output area. state is '' (normal), 'loading' or 'error'.
+  // Used for status and error messages, which are never read aloud.
   function setOutput(text, state = '') {
     const output = document.getElementById(OUTPUT_ID);
     if (!output) return;
@@ -506,22 +577,122 @@
     output.classList.remove('cw-answer');
     output.classList.toggle('cw-loading', state === 'loading');
     output.classList.toggle('cw-error', state === 'error');
+    speechItems = [];
+    part('.cw-footer')?.classList.remove('cw-visible');
   }
 
-  // Shows the AI's answer with formatting (bold, lists, code boxes).
-  // cwRenderAnswer lives in content/render.js and never inserts raw HTML.
-  function showAnswer(text) {
+  // Shows the AI's answer with formatting (bold, lists, code boxes), then
+  // reads it aloud if auto-play is on. cwRenderAnswer lives in
+  // content/render.js and never inserts raw HTML.
+  function showAnswer(text, { cached }) {
     const output = document.getElementById(OUTPUT_ID);
     if (!output) return;
     setOutput('');
     output.classList.add('cw-answer');
     cwRenderAnswer(output, text);
     output.scrollTop = 0;
+
+    speechItems = buildSpeechItems(output);
+    part('.cw-footer')?.classList.add('cw-visible');
+    part('.cw-cache-row')?.classList.toggle('cw-visible', cached);
+    setVoiceNote('');
+    updateVoiceControls(cwSpeech.getState());
+
+    if (autoPlayVoice) startSpeaking();
   }
+
+  // ---------- Voice ----------
+
+  // Lists what to read aloud, in order: every sentence of the answer, and
+  // instead of the code (never read out) a single "The full code is shown
+  // below." Each item remembers its element so it can be highlighted.
+  function buildSpeechItems(output) {
+    const items = [];
+    let codeMentioned = false;
+    for (const node of output.querySelectorAll('.cw-sentence, .cw-code')) {
+      if (node.classList.contains('cw-code')) {
+        if (!codeMentioned) items.push({ text: CODE_SPOKEN_TEXT, element: node });
+        codeMentioned = true;
+        continue;
+      }
+      const text = cwSpeech.cleanForSpeech(node.textContent);
+      if (/[\p{L}\p{N}]/u.test(text)) items.push({ text, element: node });
+    }
+    return items;
+  }
+
+  async function startSpeaking() {
+    if (!speechItems.length) return;
+    if (!cwSpeech.isSupported()) {
+      setVoiceNote('Voice is not supported in this browser. The text above still works.');
+      return;
+    }
+    const items = speechItems;
+    const started = await cwSpeech.play(items.map((item) => item.text), {
+      onSentence: (index) => highlightSentence(items, index),
+      onStateChange: updateVoiceControls,
+    });
+    if (!started && items === speechItems) {
+      setVoiceNote('No English voice was found on this computer, so answers are text-only.');
+    }
+    // The answer changed while the voice list was loading: do not read the old one.
+    if (started && items !== speechItems) cwSpeech.stop();
+  }
+
+  function stopSpeaking() {
+    cwSpeech.stop();
+  }
+
+  function onPlayPauseClick() {
+    const state = cwSpeech.getState();
+    if (state === 'playing') cwSpeech.pause();
+    else if (state === 'paused') cwSpeech.resume();
+    else startSpeaking();
+  }
+
+  function setSpeed(speed) {
+    speechRate = speed;
+    cwSpeech.setRate(speed); // applies from the next sentence
+    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-speed`)) {
+      button.classList.toggle('cw-active', Number(button.dataset.speed) === speed);
+    }
+  }
+
+  // Marks the sentence being read (index -1 clears it) and scrolls the
+  // answer so that sentence is visible.
+  function highlightSentence(items, index) {
+    for (const node of document.querySelectorAll(`#${PANEL_ID} .cw-speaking`)) {
+      node.classList.remove('cw-speaking');
+    }
+    const node = items[index]?.element;
+    const output = document.getElementById(OUTPUT_ID);
+    if (!node || !output || !output.contains(node)) return;
+    node.classList.add('cw-speaking');
+
+    const box = output.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    if (rect.top < box.top || rect.bottom > box.bottom) {
+      output.scrollTop += rect.top - box.top - box.height / 3;
+    }
+  }
+
+  function updateVoiceControls(state) {
+    const play = part('.cw-play');
+    if (!play) return;
+    play.textContent = state === 'playing' ? '❚❚ Pause' : state === 'paused' ? '▶ Resume' : '▶ Play';
+    part('.cw-stop').disabled = state === 'idle';
+  }
+
+  function setVoiceNote(text) {
+    const note = part('.cw-voice-note');
+    if (note) note.textContent = text;
+  }
+
+  // ---------- Getting an explanation ----------
 
   // Greys out the level buttons while an explanation is on its way.
   function setBusy(busy) {
-    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
+    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level, #${PANEL_ID} .cw-regenerate`)) {
       button.disabled = busy;
     }
   }
@@ -554,7 +725,13 @@
     return response.text;
   }
 
-  async function onLevelClick(level) {
+  // Shows the answer for a level: from the cache if we have one, otherwise
+  // from the backend. With { regenerate: true } the cache is skipped and the
+  // fresh answer replaces it.
+  async function onLevelClick(level, { regenerate = false } = {}) {
+    stopSpeaking();
+    activeLevel = level;
+
     // Highlight the clicked level button
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
       button.classList.toggle('cw-active', button.dataset.level === level.id);
@@ -579,10 +756,29 @@
         );
       }
 
+      const cacheKey = cwCacheKey({
+        slug: context.slug,
+        level: level.id,
+        lang: selectedLang,
+        language: context.language,
+      });
+
+      if (!regenerate) {
+        const cachedText = await cwCacheGet(cacheKey);
+        if (isStale(context.slug)) return;
+        if (cachedText) {
+          console.log(`${LOG_PREFIX} Showing cached answer (${cacheKey}).`);
+          showAnswer(cachedText, { cached: true });
+          return;
+        }
+      }
+
       setOutput(`Thinking about your ${level.label.toLowerCase()}...`, 'loading');
       const text = await requestExplanation(context, level);
       if (isStale(context.slug)) return;
-      showAnswer(text);
+      await cwCacheSet(cacheKey, text);
+      if (isStale(context.slug)) return;
+      showAnswer(text, { cached: false });
     } catch (error) {
       if (request !== latestRequest) return;
       warn(error.message);
@@ -596,6 +792,8 @@
   // Clears the output and the selected level (used when the problem changes).
   function resetPanel() {
     latestRequest++; // drop any request still in progress for the old problem
+    stopSpeaking();
+    activeLevel = null;
     setBusy(false);
     setOutput(DEFAULT_OUTPUT);
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
@@ -607,10 +805,15 @@
   // LeetCode sometimes re-renders the page and could remove our elements.
   function ensureUI() {
     if (!document.getElementById(BUTTON_ID)) document.body.appendChild(createButton());
-    if (!document.getElementById(PANEL_ID)) document.body.appendChild(createPanel());
+    if (!document.getElementById(PANEL_ID)) {
+      document.body.appendChild(createPanel());
+      setSpeed(speechRate);
+      updateVoiceControls(cwSpeech.getState());
+    }
   }
 
   function removeUI() {
+    stopSpeaking();
     document.getElementById(BUTTON_ID)?.remove();
     document.getElementById(PANEL_ID)?.remove();
   }
@@ -630,6 +833,11 @@
       resetPanel();
     }
   }
+
+  // Stop talking when the user switches to another tab or minimises.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopSpeaking();
+  });
 
   syncWithPage();
   setInterval(syncWithPage, URL_CHECK_INTERVAL);
