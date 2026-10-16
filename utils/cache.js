@@ -35,6 +35,24 @@ async function cwCacheSet(key, text) {
   }
 }
 
+// Number of cached answers (0 if storage cannot be read).
+async function cwCacheCount() {
+  try {
+    const everything = await chrome.storage.local.get(null);
+    return Object.keys(everything).filter((key) => key.startsWith(CW_CACHE_PREFIX)).length;
+  } catch (error) {
+    return 0;
+  }
+}
+
+// Deletes every cached answer (other saved data is kept). Resolves to how many were removed.
+async function cwCacheClear() {
+  const everything = await chrome.storage.local.get(null);
+  const keys = Object.keys(everything).filter((key) => key.startsWith(CW_CACHE_PREFIX));
+  if (keys.length) await chrome.storage.local.remove(keys);
+  return keys.length;
+}
+
 // Removes the oldest answers once there are more than CW_CACHE_LIMIT.
 async function cwCachePrune() {
   const everything = await chrome.storage.local.get(null);

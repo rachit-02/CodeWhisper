@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CodeWhisper settings</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="cw-popup-header">
+    <img src="../icons/icon48.png" alt="" width="28" height="28">
+    <h1>CodeWhisper</h1>
+  </header>
+
+  <main>
+    <!-- Explanation language -->
+    <fieldset class="cw-field">
+      <legend>Explanation language</legend>
+      <div class="cw-pills" id="cw-lang"></div>
+    </fieldset>
+
+    <!-- Voice -->
+    <div class="cw-field">
+      <label class="cw-label" for="cw-voice">Voice</label>
+      <select id="cw-voice"></select>
+      <label class="cw-check">
+        <input type="checkbox" id="cw-show-all"> Show all voices
+      </label>
+      <p class="cw-hint" id="cw-voice-hint" hidden>Online voices are silent on some computers. If you hear nothing, pick an installed voice.</p>
+    </div>
+
+    <!-- Speed -->
+    <fieldset class="cw-field">
+      <legend>Speed</legend>
+      <div class="cw-pills" id="cw-speed"></div>
+    </fieldset>
+
+    <!-- Auto-play -->
+    <div class="cw-field cw-row">
+      <label class="cw-check cw-switch">
+        <input type="checkbox" id="cw-autoplay" role="switch">
+        <span>Auto-play voice</span>
+      </label>
+    </div>
+
+    <!-- Theme -->
+    <fieldset class="cw-field">
+      <legend>Theme</legend>
+      <div class="cw-pills" id="cw-theme"></div>
+    </fieldset>
+
+    <!-- Cache -->
+    <div class="cw-field">
+      <button type="button" class="cw-button" id="cw-clear-cache">Clear cached answers</button>
+      <p class="cw-status" id="cw-cache-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <!-- Keyboard shortcuts -->
+    <div class="cw-field">
+      <span class="cw-label">Keyboard shortcuts</span>
+      <ul class="cw-shortcuts" id="cw-shortcuts"></ul>
+      <button type="button" class="cw-link-button" id="cw-change-shortcuts">Change shortcuts</button>
+    </div>
+  </main>
+
+  <footer class="cw-popup-footer">
+    <span id="cw-version"></span>
+    <a href="https://github.com/rachit-02/CodeWhisper" target="_blank" rel="noopener noreferrer">GitHub</a>
+  </footer>
+
+  <script src="../utils/settings.js"></script>
+  <script src="../utils/cache.js"></script>
+  <script src="../utils/speech.js"></script>
+  <script src="../utils/voice-list.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

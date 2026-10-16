@@ -36,6 +36,9 @@
     editorContainer: ['#editor', '[data-track-load="code_editor"]'],
     // JSON blob Next.js embeds in the page; used as a fallback data source.
     nextData: '#__NEXT_DATA__',
+    // Class LeetCode puts on <html> while its dark mode is on (for the
+    // "Match LeetCode" theme).
+    darkModeClass: 'dark',
   };
 
   // Language names exactly as LeetCode shows them in the dropdown.
@@ -63,18 +66,14 @@
     pgsql: 'PostgreSQL', postgresql: 'PostgreSQL', sql: 'SQL',
   };
 
-  // The three explanation levels shown as buttons in the panel.
+  // The three explanation levels shown as buttons in the panel. `command`
+  // is the keyboard shortcut's name in manifest.json.
   const LEVELS = [
-    { id: 'hint', label: 'Hint' },
-    { id: 'approach', label: 'Approach' },
-    { id: 'full', label: 'Full walkthrough' },
+    { id: 'hint', label: 'Hint', command: 'cw-hint' },
+    { id: 'approach', label: 'Approach', command: 'cw-approach' },
+    { id: 'full', label: 'Full walkthrough', command: 'cw-full' },
   ];
-
-  // Languages the explanation can be written in (value is sent to the backend).
-  const EXPLANATION_LANGUAGES = [
-    { id: 'english', label: 'English' },
-    { id: 'hinglish', label: 'Hinglish' },
-  ];
+  const STOP_COMMAND = 'cw-stop';
 
   const DEFAULT_OUTPUT = 'Pick a level above to get an explanation.';
 
@@ -95,20 +94,15 @@
   // a newer click (or after moving to another problem) can be ignored.
   let latestRequest = 0;
 
-  // Explanation language chosen in the panel ("english" or "hinglish").
-  let selectedLang = EXPLANATION_LANGUAGES[0].id;
+  // User settings (language, voice, speed, auto-play, theme...), see
+  // utils/settings.js. Loaded from chrome.storage.sync at start and kept up
+  // to date when they change in the popup, the panel or another tab.
+  let settings = cwDefaultSettings();
 
-  // ---------- Voice settings ----------
-
-  // Reading speeds offered in the panel.
-  const SPEEDS = [0.75, 1, 1.25, 1.5];
+  // ---------- Voice ----------
 
   // Said once instead of reading out code blocks.
   const CODE_SPOKEN_TEXT = 'The full code is shown below.';
-
-  // Read new answers aloud as soon as they appear (the panel's checkbox).
-  let autoPlayVoice = true;
-  let speechRate = 1;
 
   // What the voice reads for the answer on screen: [{ text, element }].
   let speechItems = [];
@@ -116,16 +110,8 @@
   // Level of the answer on screen (used by the Regenerate button).
   let activeLevel = null;
 
-  // Voice picked in the panel dropdown ('' = automatic), synced across
-  // the user's Chrome browsers with chrome.storage.sync.
-  const VOICE_STORAGE_KEY = 'cwVoiceURI';
-  let savedVoiceURI = '';
-
   // Explanation language of the answer on screen; the voice is chosen for it.
-  let answerLang = EXPLANATION_LANGUAGES[0].id;
-
-  // Whether the voice list also shows installed voices in other languages.
-  let showAllVoices = false;
+  let answerLang = 'english';
 
   // One-time tip shown when no Indian voice is installed. Its dismissal is
   // remembered in chrome.storage.local. Starts true so it never flashes
@@ -133,6 +119,21 @@
   const TIP_STORAGE_KEY = 'cwIndianVoiceTipDismissed';
   let tipDismissed = true;
   let voicesLoaded = false;
+
+  // ---------- Layout (remembered in chrome.storage.local) ----------
+
+  const PANEL_RECT_KEY = 'cwPanelRect'; // { left, top, width, height } once moved/resized
+  const BUTTON_POS_KEY = 'cwButtonPos'; // { left, top } once the Explain button is moved
+  let panelRect = null; // null = default position (bottom-right corner)
+  let buttonPos = null;
+
+  const EDGE_GAP = 8; // keep at least this many pixels between our UI and the window edge
+  const MIN_PANEL_WIDTH = 320;
+  const MIN_PANEL_HEIGHT = 220;
+  const DRAG_THRESHOLD = 4; // a press that moves less than this is a click, not a drag
+
+  // Keyboard shortcuts as the user has them, e.g. { 'cw-hint': 'Alt+Shift+H' }.
+  let shortcuts = {};
 
   function warn(message) {
     console.warn(`${LOG_PREFIX} ${message}`);
@@ -468,9 +469,9 @@
     };
   }
 
-  // ---------- Panel ----------
+  // ---------- Small helpers ----------
 
-  // Small helper to create an element with a class and optional text.
+  // Creates an element with a class and optional text.
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -483,68 +484,304 @@
     return document.querySelector(`#${PANEL_ID} ${selector}`);
   }
 
-  function createButton() {
-    const button = el('button', '', 'Explain');
-    button.id = BUTTON_ID;
-    button.type = 'button';
-    button.addEventListener('click', togglePanel);
-    return button;
+  function getPanel() {
+    return document.getElementById(PANEL_ID);
   }
 
-  function smallButton(className, text, title, onClick) {
+  // A button with visible text and a label for screen readers.
+  function smallButton(className, text, ariaLabel, onClick) {
     const button = el('button', className, text);
     button.type = 'button';
-    if (title) button.title = title;
+    button.setAttribute('aria-label', ariaLabel || text);
+    button.title = ariaLabel || text;
     button.addEventListener('click', onClick);
     return button;
   }
 
+  function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), Math.max(min, max));
+  }
+
+  // ---------- Explain button ----------
+
+  function createButton() {
+    const button = el('button', '', 'Explain');
+    button.id = BUTTON_ID;
+    button.type = 'button';
+    button.title = 'Open CodeWhisper (drag to move)';
+    button.setAttribute('aria-label', 'Open CodeWhisper');
+    button.setAttribute('aria-controls', PANEL_ID);
+    button.setAttribute('aria-expanded', 'false');
+
+    // After a drag, the browser still fires a click: ignore that one.
+    let justDragged = false;
+    button.addEventListener('click', () => {
+      if (justDragged) {
+        justDragged = false;
+        return;
+      }
+      togglePanel({ focus: true });
+    });
+
+    makeDraggable(button, button, {
+      onEnd: () => {
+        justDragged = true;
+        setTimeout(() => (justDragged = false), 0);
+        const rect = button.getBoundingClientRect();
+        buttonPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
+        saveLocal(BUTTON_POS_KEY, buttonPos);
+      },
+    });
+    return button;
+  }
+
+  // Puts the Explain button where the user left it (kept inside the window).
+  function applyButtonPos() {
+    const button = document.getElementById(BUTTON_ID);
+    if (!button) return;
+    if (!buttonPos) {
+      Object.assign(button.style, { left: '', top: '', right: '', bottom: '' });
+      return;
+    }
+    const left = clamp(buttonPos.left, EDGE_GAP, window.innerWidth - button.offsetWidth - EDGE_GAP);
+    const top = clamp(buttonPos.top, EDGE_GAP, window.innerHeight - button.offsetHeight - EDGE_GAP);
+    Object.assign(button.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
+  }
+
+  // ---------- Dragging and resizing ----------
+
+  // Lets the user drag `target` around by pressing on `handle`. A press that
+  // barely moves stays a normal click. `ignore(element)` can exclude parts
+  // of the handle (e.g. buttons in the panel header).
+  function makeDraggable(handle, target, { onStart, onEnd, ignore } = {}) {
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || (ignore && ignore(event.target))) return;
+      const start = target.getBoundingClientRect();
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let dragging = false;
+
+      const onMove = (moveEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (!dragging) {
+          if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+          dragging = true;
+          target.classList.add('cw-dragging');
+          onStart?.();
+        }
+        moveEvent.preventDefault(); // no text selection while dragging
+        const left = clamp(start.left + dx, EDGE_GAP, window.innerWidth - start.width - EDGE_GAP);
+        const top = clamp(start.top + dy, EDGE_GAP, window.innerHeight - start.height - EDGE_GAP);
+        Object.assign(target.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (!dragging) return;
+        target.classList.remove('cw-dragging');
+        onEnd?.();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  // Switches the panel from its default corner position to explicit
+  // left/top/width/height, so it can be moved and resized freely.
+  function pinPanelRect() {
+    const panel = getPanel();
+    if (!panel || panelRect) return;
+    const rect = panel.getBoundingClientRect();
+    const minimized = panel.classList.contains('cw-minimized');
+    panelRect = {
+      left: Math.round(rect.left),
+      top: Math.round(rect.top),
+      width: Math.round(rect.width),
+      // A minimized panel is only a header tall; remember a useful height instead.
+      height: Math.round(minimized ? Math.min(520, window.innerHeight * 0.7) : rect.height),
+    };
+    applyPanelRect();
+  }
+
+  // Keeps a remembered rect inside the current window (without changing what
+  // is saved, so the original place comes back when the window grows again).
+  function fitPanelRect(rect) {
+    const maxWidth = window.innerWidth - 2 * EDGE_GAP;
+    const maxHeight = window.innerHeight - 2 * EDGE_GAP;
+    const width = clamp(rect.width, Math.min(MIN_PANEL_WIDTH, maxWidth), maxWidth);
+    const height = clamp(rect.height, Math.min(MIN_PANEL_HEIGHT, maxHeight), maxHeight);
+    return {
+      width,
+      height,
+      left: clamp(rect.left, EDGE_GAP, window.innerWidth - width - EDGE_GAP),
+      top: clamp(rect.top, EDGE_GAP, window.innerHeight - height - EDGE_GAP),
+    };
+  }
+
+  function applyPanelRect() {
+    const panel = getPanel();
+    if (!panel) return;
+    if (!panelRect) {
+      panel.classList.remove('cw-custom-rect');
+      Object.assign(panel.style, { left: '', top: '', right: '', bottom: '', width: '', height: '' });
+      return;
+    }
+    const rect = fitPanelRect(panelRect);
+    panel.classList.add('cw-custom-rect');
+    Object.assign(panel.style, {
+      left: `${rect.left}px`,
+      top: `${rect.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+      right: 'auto',
+      bottom: 'auto',
+    });
+  }
+
+  // Remembers where the panel is now (after a drag or resize).
+  function savePanelRect() {
+    const panel = getPanel();
+    if (!panel || !panelRect) return;
+    const rect = panel.getBoundingClientRect();
+    panelRect.left = Math.round(rect.left);
+    panelRect.top = Math.round(rect.top);
+    if (!panel.classList.contains('cw-minimized')) {
+      panelRect.width = Math.round(rect.width);
+      panelRect.height = Math.round(rect.height);
+    }
+    saveLocal(PANEL_RECT_KEY, panelRect);
+  }
+
+  // Double-click on the header: back to the default corner and size.
+  function resetPanelRect() {
+    panelRect = null;
+    applyPanelRect();
+    removeLocal(PANEL_RECT_KEY);
+  }
+
+  // Drag the bottom-right corner to resize the panel.
+  function makeResizable(handle) {
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pinPanelRect();
+      const panel = getPanel();
+      const start = panel.getBoundingClientRect();
+      const startX = event.clientX;
+      const startY = event.clientY;
+
+      const onMove = (moveEvent) => {
+        moveEvent.preventDefault();
+        const maxWidth = window.innerWidth - start.left - EDGE_GAP;
+        const maxHeight = window.innerHeight - start.top - EDGE_GAP;
+        const width = clamp(start.width + moveEvent.clientX - startX, MIN_PANEL_WIDTH, maxWidth);
+        const height = clamp(start.height + moveEvent.clientY - startY, MIN_PANEL_HEIGHT, maxHeight);
+        panel.style.width = `${width}px`;
+        panel.style.height = `${height}px`;
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        savePanelRect();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  // chrome.storage.local helpers that never throw (e.g. after the extension
+  // was reloaded and this page was not).
+  function saveLocal(key, value) {
+    try {
+      chrome.storage.local.set({ [key]: value }).catch(() => {});
+    } catch (error) {
+      // extension context gone; nothing to save to
+    }
+  }
+
+  function removeLocal(key) {
+    try {
+      chrome.storage.local.remove(key).catch(() => {});
+    } catch (error) {
+      // extension context gone
+    }
+  }
+
+  // ---------- Panel ----------
+
   function createPanel() {
     const panel = el('div');
     panel.id = PANEL_ID;
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'CodeWhisper');
+    panel.addEventListener('keydown', onPanelKeyDown);
 
-    // Header: title + auto-play toggle + explanation language + close button
+    // Header: title + auto-play + explanation language + minimize + close.
+    // Drag it to move the panel; double-click it to reset the position.
     const header = el('div', 'cw-header');
+    header.title = 'Drag to move, double-click to reset position';
     header.appendChild(el('span', 'cw-title', 'CodeWhisper'));
 
     const autoPlay = el('label', 'cw-autoplay');
     autoPlay.title = 'Read new answers aloud automatically';
     const autoPlayBox = el('input');
     autoPlayBox.type = 'checkbox';
-    autoPlayBox.checked = autoPlayVoice;
-    autoPlayBox.addEventListener('change', () => {
-      autoPlayVoice = autoPlayBox.checked;
-    });
+    autoPlayBox.addEventListener('change', () => changeSetting('autoPlay', autoPlayBox.checked));
     autoPlay.append(autoPlayBox, document.createTextNode(' Auto-play voice'));
     header.appendChild(autoPlay);
 
     const langSelect = el('select', 'cw-lang');
     langSelect.title = 'Explanation language';
-    for (const lang of EXPLANATION_LANGUAGES) {
+    langSelect.setAttribute('aria-label', 'Explanation language');
+    for (const lang of CW_EXPLANATION_LANGUAGES) {
       const option = el('option', '', lang.label);
       option.value = lang.id;
       langSelect.appendChild(option);
     }
-    langSelect.value = selectedLang;
-    langSelect.addEventListener('change', () => {
-      selectedLang = langSelect.value;
-    });
+    langSelect.addEventListener('change', () => changeSetting('lang', langSelect.value));
     header.appendChild(langSelect);
-    header.appendChild(smallButton('cw-close', '×', 'Close', togglePanel));
+
+    const windowButtons = el('div', 'cw-window-buttons');
+    const minimize = smallButton('cw-minimize', '–', 'Minimize panel', toggleMinimized);
+    minimize.setAttribute('aria-expanded', 'true');
+    windowButtons.append(minimize, smallButton('cw-close', '×', 'Close panel', () => closePanel({ focusButton: true })));
+    header.appendChild(windowButtons);
+
+    const isControl = (node) => Boolean(node.closest('button, select, input, label, option'));
+    makeDraggable(header, panel, { ignore: isControl, onStart: pinPanelRect, onEnd: savePanelRect });
+    header.addEventListener('dblclick', (event) => {
+      if (!isControl(event.target)) resetPanelRect();
+    });
 
     // Level buttons: Hint / Approach / Full walkthrough
     const levels = el('div', 'cw-levels');
+    levels.setAttribute('role', 'group');
+    levels.setAttribute('aria-label', 'Explanation level');
     for (const level of LEVELS) {
-      const button = smallButton('cw-level', level.label, '', () => onLevelClick(level));
+      const button = smallButton('cw-level', level.label, level.label, () => onLevelClick(level));
       button.dataset.level = level.id;
       levels.appendChild(button);
     }
 
-    // Output area where the explanation text will go
+    // Output area where the explanation text will go. Screen readers announce
+    // changes to it (aria-live).
     const output = el('div', '', DEFAULT_OUTPUT);
     output.id = OUTPUT_ID;
+    output.setAttribute('aria-live', 'polite');
+    output.tabIndex = 0; // so keyboard users can scroll long answers
 
-    panel.append(header, levels, output, createFooter());
+    const resize = el('div', 'cw-resize');
+    resize.setAttribute('aria-hidden', 'true');
+    resize.title = 'Drag to resize';
+    makeResizable(resize);
+
+    panel.append(header, levels, output, createFooter(), resize);
     return panel;
   }
 
@@ -562,14 +799,18 @@
     );
 
     const voice = el('div', 'cw-voice');
+    voice.setAttribute('role', 'group');
+    voice.setAttribute('aria-label', 'Voice controls');
     voice.append(
-      smallButton('cw-play', '▶ Play', 'Play / pause', onPlayPauseClick),
-      smallButton('cw-stop', '■ Stop', 'Stop', stopSpeaking),
+      smallButton('cw-play', '▶ Play', 'Play voice', onPlayPauseClick),
+      smallButton('cw-stop', '■ Stop', 'Stop voice', stopSpeaking),
       smallButton('cw-replay', '↺ Replay', 'Read again from the start', startSpeaking)
     );
     const speeds = el('div', 'cw-speeds');
-    for (const speed of SPEEDS) {
-      const button = smallButton('cw-speed', `${speed}x`, `Speed ${speed}x`, () => setSpeed(speed));
+    speeds.setAttribute('role', 'group');
+    speeds.setAttribute('aria-label', 'Reading speed');
+    for (const speed of CW_SPEEDS) {
+      const button = smallButton('cw-speed', `${speed}x`, `Speed ${speed}x`, () => changeSetting('speed', speed));
       button.dataset.speed = String(speed);
       speeds.appendChild(button);
     }
@@ -579,16 +820,13 @@
     const voicePicker = el('div', 'cw-voice-picker');
     const voiceSelect = el('select', 'cw-voice-select');
     voiceSelect.title = 'Voice used to read answers';
-    voiceSelect.addEventListener('change', () => onVoiceSelected(voiceSelect.value));
+    voiceSelect.setAttribute('aria-label', 'Voice');
+    voiceSelect.addEventListener('change', () => changeSetting('voiceURI', voiceSelect.value));
     const showAll = el('label', 'cw-show-all');
     showAll.title = 'Also list installed voices in other languages';
     const showAllBox = el('input');
     showAllBox.type = 'checkbox';
-    showAllBox.checked = showAllVoices;
-    showAllBox.addEventListener('change', () => {
-      showAllVoices = showAllBox.checked;
-      fillVoiceSelect();
-    });
+    showAllBox.addEventListener('change', () => changeSetting('showAllVoices', showAllBox.checked));
     showAll.append(showAllBox, document.createTextNode(' Show all voices'));
     voicePicker.append(el('span', '', 'Voice'), voiceSelect, showAll);
 
@@ -604,123 +842,72 @@
         'Install English (India) or Hindi voices in Windows Settings → Time & language → ' +
           'Speech for a more natural Indian accent.'
       ),
-      smallButton('cw-tip-dismiss', 'Dismiss', 'Do not show this tip again', dismissVoiceTip)
+      smallButton('cw-tip-dismiss', 'Dismiss', 'Dismiss this tip', dismissVoiceTip)
     );
 
     footer.append(cacheRow, voice, voiceHint, voicePicker, tip, el('div', 'cw-voice-note'));
     return footer;
   }
 
-  // Lists the browser's voices in the dropdown: "Automatic" first, then
-  // Indian voices (installed first, online ones marked "(online)"), other
-  // installed English voices, the remaining online voices, and (only with
-  // "Show all voices") installed voices in other languages.
-  function fillVoiceSelect() {
-    const select = part('.cw-voice-select');
-    if (!select) return;
-    select.textContent = '';
-    const automatic = el('option', '', 'Automatic (best installed voice)');
-    automatic.value = '';
-    select.appendChild(automatic);
-
-    const voices = cwSpeech.listVoices();
-    // A saved voice in another language stays visible even with "Show all" off.
-    if (voices.some((voice) => voice.isOther && voice.voiceURI === savedVoiceURI)) showAllVoices = true;
-    const showAllBox = part('.cw-show-all input');
-    if (showAllBox) showAllBox.checked = showAllVoices;
-
-    const groups = {};
-    for (const voice of voices) {
-      if (voice.isOther && !showAllVoices) continue;
-      if (!groups[voice.group]) {
-        groups[voice.group] = el('optgroup');
-        groups[voice.group].label = voice.group;
-        select.appendChild(groups[voice.group]);
-      }
-      const option = el('option', '', voice.label);
-      option.value = voice.voiceURI;
-      groups[voice.group].appendChild(option);
-    }
-
-    // Show the saved voice if this computer has it, otherwise "Automatic".
-    select.value = savedVoiceURI;
-    if (select.value !== savedVoiceURI) select.value = '';
-    updateVoiceHint();
-    updateVoiceTip();
+  function isPanelOpen() {
+    return Boolean(getPanel()?.classList.contains('cw-open'));
   }
 
-  // Shows the "install Indian voices" tip until it is dismissed.
-  function updateVoiceTip() {
-    const show = voicesLoaded && !tipDismissed && !cwSpeech.hasIndianVoice();
-    part('.cw-voice-tip')?.classList.toggle('cw-visible', show);
-  }
-
-  function dismissVoiceTip() {
-    tipDismissed = true;
-    updateVoiceTip();
-    chrome.storage.local.set({ [TIP_STORAGE_KEY]: true }).catch((error) => {
-      warn(`Could not save the tip dismissal: ${error.message}`);
-    });
-  }
-
-  // Shows "No sound? Try a different voice" while an online voice is picked.
-  function updateVoiceHint() {
-    part('.cw-voice-hint')?.classList.toggle('cw-visible', cwSpeech.isPickedVoiceOnline());
-  }
-
-  // Opens the voice dropdown (falls back to focusing it in older Chrome).
-  function openVoiceSelect() {
-    const select = part('.cw-voice-select');
-    if (!select) return;
-    select.focus();
-    try {
-      select.showPicker();
-    } catch (error) {
-      // showPicker is not available; the focused dropdown is the next best thing.
-    }
-  }
-
-  function onVoiceSelected(voiceURI) {
-    savedVoiceURI = voiceURI;
-    cwSpeech.setPreferredVoice(voiceURI);
-    updateVoiceHint();
-    chrome.storage.sync.set({ [VOICE_STORAGE_KEY]: voiceURI }).catch((error) => {
-      warn(`Could not save the voice choice: ${error.message}`);
-    });
-  }
-
-  // Loads the saved voice choice and keeps the dropdown in sync with the
-  // browser's voice list (which can change after the page loads).
-  async function setUpVoices() {
-    if (!cwSpeech.isSupported()) return;
-    try {
-      const stored = await chrome.storage.sync.get(VOICE_STORAGE_KEY);
-      savedVoiceURI = stored[VOICE_STORAGE_KEY] || '';
-      cwSpeech.setPreferredVoice(savedVoiceURI);
-    } catch (error) {
-      warn(`Could not load the saved voice choice: ${error.message}`);
-    }
-    try {
-      const stored = await chrome.storage.local.get(TIP_STORAGE_KEY);
-      tipDismissed = Boolean(stored[TIP_STORAGE_KEY]);
-    } catch (error) {
-      warn(`Could not load the tip setting: ${error.message}`);
-    }
-    await cwSpeech.whenVoicesReady();
-    voicesLoaded = true;
-    fillVoiceSelect();
-    cwSpeech.onVoicesChanged(fillVoiceSelect);
-  }
-
-  function togglePanel() {
-    const panel = document.getElementById(PANEL_ID);
+  // Opens the panel (and expands it if minimized). With focus: true, the
+  // keyboard focus moves into the panel (used when opened by click/Enter,
+  // not by shortcuts, so typing in the editor is not interrupted).
+  function openPanel({ focus = false } = {}) {
+    const panel = getPanel();
     if (!panel) return;
-    const open = panel.classList.toggle('cw-open');
-    if (!open) stopSpeaking();
+    panel.classList.add('cw-open');
+    setMinimized(false);
+    document.getElementById(BUTTON_ID)?.setAttribute('aria-expanded', 'true');
+    if (focus) (part('.cw-level.cw-active') || part('.cw-level'))?.focus();
   }
 
-  // Shows text in the output area. state is '' (normal), 'loading' or 'error'.
-  // Used for status and error messages, which are never read aloud.
+  function closePanel({ focusButton = false } = {}) {
+    const panel = getPanel();
+    if (!panel) return;
+    panel.classList.remove('cw-open');
+    stopSpeaking();
+    const button = document.getElementById(BUTTON_ID);
+    button?.setAttribute('aria-expanded', 'false');
+    if (focusButton) button?.focus();
+  }
+
+  function togglePanel({ focus = false } = {}) {
+    if (isPanelOpen()) closePanel();
+    else openPanel({ focus });
+  }
+
+  function setMinimized(minimized) {
+    const panel = getPanel();
+    if (!panel) return;
+    panel.classList.toggle('cw-minimized', minimized);
+    const button = part('.cw-minimize');
+    if (button) {
+      button.textContent = minimized ? '□' : '–';
+      const label = minimized ? 'Expand panel' : 'Minimize panel';
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      button.setAttribute('aria-expanded', String(!minimized));
+    }
+  }
+
+  function toggleMinimized() {
+    setMinimized(!getPanel()?.classList.contains('cw-minimized'));
+  }
+
+  // Escape closes the panel (only when focus is inside it, so LeetCode's own
+  // use of Escape in the editor is not affected).
+  function onPanelKeyDown(event) {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    closePanel({ focusButton: true });
+  }
+
+  // Shows a status or error message (never read aloud). state is '' (normal),
+  // 'loading' (adds the animated "thinking" dots) or 'error'.
   function setOutput(text, state = '') {
     const output = document.getElementById(OUTPUT_ID);
     if (!output) return;
@@ -728,8 +915,23 @@
     output.classList.remove('cw-answer');
     output.classList.toggle('cw-loading', state === 'loading');
     output.classList.toggle('cw-error', state === 'error');
+    output.setAttribute('aria-busy', String(state === 'loading'));
+    if (state === 'loading') {
+      const dots = el('span', 'cw-thinking');
+      dots.setAttribute('aria-hidden', 'true');
+      dots.append(el('span', 'cw-dot'), el('span', 'cw-dot'), el('span', 'cw-dot'));
+      output.appendChild(dots);
+    }
     speechItems = [];
     part('.cw-footer')?.classList.remove('cw-visible');
+  }
+
+  // Error message plus a "Refresh page" button, for when the extension was
+  // reloaded or updated and this tab still runs the old copy.
+  function showRefreshNeeded(message) {
+    setOutput(message, 'error');
+    const button = smallButton('cw-refresh', 'Refresh page', 'Refresh this page', () => location.reload());
+    document.getElementById(OUTPUT_ID)?.appendChild(button);
   }
 
   // Shows the AI's answer with formatting (bold, lists, code boxes), then
@@ -749,10 +951,151 @@
     setVoiceNote('');
     updateVoiceControls(cwSpeech.getState());
 
-    if (autoPlayVoice) startSpeaking();
+    if (settings.autoPlay) startSpeaking();
+  }
+
+  // ---------- Settings ----------
+
+  // A setting was changed in the panel: use it now and save it (the popup
+  // and other tabs then update through chrome.storage.onChanged).
+  function changeSetting(name, value) {
+    applySettings({ [name]: value });
+    cwSaveSetting(name, value);
+  }
+
+  // Makes the panel and voice match the given (changed) settings.
+  function applySettings(changed) {
+    Object.assign(settings, changed);
+    if ('voiceURI' in changed) cwSpeech.setPreferredVoice(settings.voiceURI);
+    if ('speed' in changed) cwSpeech.setRate(settings.speed); // applies from the next sentence
+    if ('theme' in changed) applyTheme();
+    if ('voiceURI' in changed || 'showAllVoices' in changed) fillVoiceSelect();
+    updateSettingControls();
+  }
+
+  // Puts the current settings into the panel's controls.
+  function updateSettingControls() {
+    const lang = part('.cw-lang');
+    if (lang) lang.value = settings.lang;
+    const autoPlay = part('.cw-autoplay input');
+    if (autoPlay) autoPlay.checked = settings.autoPlay;
+    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-speed`)) {
+      const active = Number(button.dataset.speed) === settings.speed;
+      button.classList.toggle('cw-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  // Light or dark panel. "Match LeetCode" follows the class LeetCode puts on
+  // <html> in dark mode (watched live by watchLeetCodeTheme).
+  function applyTheme() {
+    let theme = settings.theme;
+    if (theme === 'leetcode') {
+      theme = document.documentElement.classList.contains(SELECTORS.darkModeClass) ? 'dark' : 'light';
+    }
+    getPanel()?.classList.toggle('cw-theme-light', theme === 'light');
+  }
+
+  function watchLeetCodeTheme() {
+    new MutationObserver(() => {
+      if (settings.theme === 'leetcode') applyTheme();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  // ---------- Keyboard shortcuts ----------
+
+  // Asks the background script which keys the shortcuts use (the user can
+  // change them at chrome://extensions/shortcuts) and shows them as tooltips.
+  async function loadShortcuts() {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'CW_GET_SHORTCUTS' });
+      shortcuts = response?.shortcuts || {};
+    } catch (error) {
+      shortcuts = {};
+    }
+    updateShortcutHints();
+  }
+
+  function updateShortcutHints() {
+    for (const level of LEVELS) {
+      const button = part(`.cw-level[data-level="${level.id}"]`);
+      if (!button) continue;
+      const keys = shortcuts[level.command];
+      button.title = keys ? `${level.label} (${keys})` : level.label;
+      if (keys) button.setAttribute('aria-keyshortcuts', keys.replace(/\s/g, ''));
+      else button.removeAttribute('aria-keyshortcuts');
+    }
+    const stop = part('.cw-stop');
+    if (stop) stop.title = shortcuts[STOP_COMMAND] ? `Stop voice (${shortcuts[STOP_COMMAND]})` : 'Stop voice';
+  }
+
+  // A shortcut was pressed (forwarded by background.js).
+  function handleCommand(command) {
+    if (!getProblemSlug() || !getPanel()) return;
+    if (command === STOP_COMMAND) {
+      stopSpeaking();
+      return;
+    }
+    const level = LEVELS.find((item) => item.command === command);
+    if (!level) return;
+    openPanel();
+    onLevelClick(level);
   }
 
   // ---------- Voice ----------
+
+  // Lists the browser's voices in the dropdown (see utils/voice-list.js).
+  function fillVoiceSelect() {
+    const select = part('.cw-voice-select');
+    if (!select) return;
+    const { showAll } = cwFillVoiceSelect(select, {
+      selected: settings.voiceURI,
+      showAll: settings.showAllVoices,
+    });
+    const showAllBox = part('.cw-show-all input');
+    if (showAllBox) showAllBox.checked = showAll;
+    updateVoiceHint();
+    updateVoiceTip();
+  }
+
+  // Shows the "install Indian voices" tip until it is dismissed.
+  function updateVoiceTip() {
+    const show = voicesLoaded && !tipDismissed && !cwSpeech.hasIndianVoice();
+    part('.cw-voice-tip')?.classList.toggle('cw-visible', show);
+  }
+
+  function dismissVoiceTip() {
+    tipDismissed = true;
+    updateVoiceTip();
+    saveLocal(TIP_STORAGE_KEY, true);
+  }
+
+  // Shows "No sound? Try a different voice" while an online voice is picked.
+  function updateVoiceHint() {
+    part('.cw-voice-hint')?.classList.toggle('cw-visible', cwSpeech.isPickedVoiceOnline());
+  }
+
+  // Opens the voice dropdown (falls back to focusing it in older Chrome).
+  function openVoiceSelect() {
+    const select = part('.cw-voice-select');
+    if (!select) return;
+    select.focus();
+    try {
+      select.showPicker();
+    } catch (error) {
+      // showPicker is not available; the focused dropdown is the next best thing.
+    }
+  }
+
+  // Keeps the voice dropdown in sync with the browser's voice list (which
+  // can change after the page loads).
+  async function setUpVoices() {
+    if (!cwSpeech.isSupported()) return;
+    await cwSpeech.whenVoicesReady();
+    voicesLoaded = true;
+    fillVoiceSelect();
+    cwSpeech.onVoicesChanged(fillVoiceSelect);
+  }
 
   // Lists what to read aloud, in order: every sentence of the answer, and
   // instead of the code (never read out) a single "The full code is shown
@@ -790,7 +1133,7 @@
     if (!started && items === speechItems) {
       setVoiceNote(
         'No voice is installed on this computer, so answers are text-only. You can pick an ' +
-        'online voice in the Voice list, or add one in your system speech settings.'
+          'online voice in the Voice list, or add one in your system speech settings.'
       );
     }
     // The answer changed while the voice list was loading: do not read the old one.
@@ -806,14 +1149,6 @@
     if (state === 'playing') cwSpeech.pause();
     else if (state === 'paused') cwSpeech.resume();
     else startSpeaking();
-  }
-
-  function setSpeed(speed) {
-    speechRate = speed;
-    cwSpeech.setRate(speed); // applies from the next sentence
-    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-speed`)) {
-      button.classList.toggle('cw-active', Number(button.dataset.speed) === speed);
-    }
   }
 
   // Marks the sentence being read (index -1 clears it) and scrolls the
@@ -837,7 +1172,11 @@
   function updateVoiceControls(state) {
     const play = part('.cw-play');
     if (!play) return;
-    play.textContent = state === 'playing' ? '❚❚ Pause' : state === 'paused' ? '▶ Resume' : '▶ Play';
+    const [text, label] =
+      state === 'playing' ? ['❚❚ Pause', 'Pause voice'] : state === 'paused' ? ['▶ Resume', 'Resume voice'] : ['▶ Play', 'Play voice'];
+    play.textContent = text;
+    play.setAttribute('aria-label', label);
+    play.title = label;
     part('.cw-stop').disabled = state === 'idle';
   }
 
@@ -847,6 +1186,14 @@
   }
 
   // ---------- Getting an explanation ----------
+
+  // An error meaning this tab runs an old copy of the extension (it was
+  // reloaded or updated); only refreshing the page fixes it.
+  function refreshNeededError() {
+    const error = new Error('CodeWhisper was updated or reloaded. Refresh this page to keep using it.');
+    error.needsRefresh = true;
+    return error;
+  }
 
   // Greys out the level buttons while an explanation is on its way.
   function setBusy(busy) {
@@ -876,7 +1223,7 @@
       });
     } catch (error) {
       // Happens when the extension was reloaded but this tab was not.
-      throw new Error('CodeWhisper was updated or reloaded. Refresh this page and try again.');
+      throw refreshNeededError();
     }
     if (!response) throw new Error('No answer from the extension. Reload it in chrome://extensions.');
     if (!response.ok) throw new Error(response.error);
@@ -889,11 +1236,13 @@
   async function onLevelClick(level, { regenerate = false } = {}) {
     stopSpeaking();
     activeLevel = level;
-    const lang = selectedLang; // the dropdown could change while we wait
+    const lang = settings.lang; // the setting could change while we wait
 
     // Highlight the clicked level button
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
-      button.classList.toggle('cw-active', button.dataset.level === level.id);
+      const active = button.dataset.level === level.id;
+      button.classList.toggle('cw-active', active);
+      button.setAttribute('aria-pressed', String(active));
     }
 
     const request = ++latestRequest;
@@ -902,9 +1251,12 @@
     const isStale = (slug) => request !== latestRequest || slug !== getProblemSlug();
 
     setBusy(true);
-    setOutput('Reading the page...', 'loading');
+    setOutput('Reading the page', 'loading');
 
     try {
+      // chrome.runtime.id disappears when the extension is reloaded under us.
+      if (!chrome.runtime?.id) throw refreshNeededError();
+
       const context = await getProblemContext();
       if (isStale(context.slug)) return;
       console.log(`${LOG_PREFIX} ${level.label} requested with context:`, context);
@@ -933,7 +1285,7 @@
         }
       }
 
-      setOutput(`Thinking about your ${level.label.toLowerCase()}...`, 'loading');
+      setOutput(`Thinking about your ${level.label.toLowerCase()}`, 'loading');
       const text = await requestExplanation(context, level, lang);
       if (isStale(context.slug)) return;
       await cwCacheSet(cacheKey, text);
@@ -943,7 +1295,8 @@
     } catch (error) {
       if (request !== latestRequest) return;
       warn(error.message);
-      setOutput(error.message, 'error');
+      if (error.needsRefresh) showRefreshNeeded(error.message);
+      else setOutput(error.message, 'error');
     } finally {
       // Only the newest request may switch the buttons back on.
       if (request === latestRequest) setBusy(false);
@@ -959,17 +1312,26 @@
     setOutput(DEFAULT_OUTPUT);
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
       button.classList.remove('cw-active');
+      button.setAttribute('aria-pressed', 'false');
     }
   }
+
+  // ---------- Page lifecycle ----------
 
   // Adds the button and panel if they are missing. Safe to call repeatedly:
   // LeetCode sometimes re-renders the page and could remove our elements.
   function ensureUI() {
-    if (!document.getElementById(BUTTON_ID)) document.body.appendChild(createButton());
-    if (!document.getElementById(PANEL_ID)) {
+    if (!document.getElementById(BUTTON_ID)) {
+      document.body.appendChild(createButton());
+      applyButtonPos();
+    }
+    if (!getPanel()) {
       document.body.appendChild(createPanel());
-      setSpeed(speechRate);
+      applyPanelRect();
+      applyTheme();
+      updateSettingControls();
       updateVoiceControls(cwSpeech.getState());
+      updateShortcutHints();
       fillVoiceSelect();
     }
   }
@@ -977,7 +1339,7 @@
   function removeUI() {
     stopSpeaking();
     document.getElementById(BUTTON_ID)?.remove();
-    document.getElementById(PANEL_ID)?.remove();
+    getPanel()?.remove();
   }
 
   // Makes the UI match the current URL: show it on problem pages,
@@ -996,12 +1358,50 @@
     }
   }
 
-  // Stop talking when the user switches to another tab or minimises.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopSpeaking();
-  });
+  // Loads what we remember in chrome.storage.local: panel/button position
+  // and whether the voice tip was dismissed.
+  async function loadLocalState() {
+    try {
+      const stored = await chrome.storage.local.get([PANEL_RECT_KEY, BUTTON_POS_KEY, TIP_STORAGE_KEY]);
+      panelRect = stored[PANEL_RECT_KEY] || null;
+      buttonPos = stored[BUTTON_POS_KEY] || null;
+      tipDismissed = Boolean(stored[TIP_STORAGE_KEY]);
+    } catch (error) {
+      warn(`Could not load the saved layout: ${error.message}`);
+    }
+  }
 
-  syncWithPage();
-  setInterval(syncWithPage, URL_CHECK_INTERVAL);
-  setUpVoices();
+  async function start() {
+    [settings] = await Promise.all([cwLoadSettings(), loadLocalState()]);
+    cwSpeech.setRate(settings.speed);
+    cwSpeech.setPreferredVoice(settings.voiceURI);
+
+    syncWithPage();
+    setInterval(syncWithPage, URL_CHECK_INTERVAL);
+
+    // Settings changed in the popup or another tab: update live.
+    cwOnSettingsChanged(applySettings);
+
+    // Keyboard shortcuts arrive from background.js.
+    chrome.runtime.onMessage.addListener((message) => {
+      if (message?.type === 'CW_COMMAND') handleCommand(message.command);
+    });
+
+    // Keep the panel and button inside the window when it is resized.
+    window.addEventListener('resize', () => {
+      applyPanelRect();
+      applyButtonPos();
+    });
+
+    // Stop talking when the user switches to another tab or minimises.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopSpeaking();
+    });
+
+    watchLeetCodeTheme();
+    loadShortcuts();
+    setUpVoices();
+  }
+
+  start();
 })();

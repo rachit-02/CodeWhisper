@@ -16,9 +16,9 @@ The extension reads the problem and your code from the page and sends them to a 
 - [x] **Phase 2 - Read the page:** problem title, description, language, editor code; SQL problems also get their table schema
 - [x] **Phase 3 - Backend + AI:** Cloudflare Worker calling Gemini, one prompt per level
 - [x] **Phase 4 - Voice + caching:** answers cached locally; spoken sentence by sentence with play/pause/stop/replay, speed, auto-play and highlighting
-- [ ] **Phase 5 - Polish:** sentence highlighting, settings popup, light/dark theme
+- [x] **Phase 5 - Polish:** settings popup, light/dark/LeetCode theme, draggable and resizable panel, keyboard shortcuts, icons, accessibility
 - [ ] **Phase 6 - Explain my mistake:** "Why did this fail?" after a failed submission
-- [ ] **Phase 7 - Publish prep:** error handling, icons, privacy policy, screenshots
+- [ ] **Phase 7 - Publish prep:** error handling, privacy policy, screenshots (icons were added in Phase 5)
 
 ## Run it locally
 
@@ -34,7 +34,7 @@ After changing the code, click the reload icon on the CodeWhisper card in `chrom
 
 ```
 manifest.json          Extension manifest (MV3)
-background.js          Service worker: forwards explanation requests to the backend
+background.js          Service worker: forwards explanation requests to the backend, keyboard shortcuts
 content/content.js     Injects the button and panel, reads the problem, watches URL changes
 content/injected.js    Runs inside the page to read the code from the Monaco editor
 content/render.js      Shows the AI answer as formatted text and code boxes (never as raw HTML)
@@ -42,11 +42,14 @@ content/panel.css      Styles, all prefixed with "cw-"
 utils/api.js           Calls the backend (the Worker URL is set here)
 utils/cache.js         Saves answers in chrome.storage.local (latest 200)
 utils/speech.js        Reads answers aloud, one sentence at a time (Web Speech API)
+utils/settings.js      Settings shared by the panel and the popup (chrome.storage.sync)
+utils/voice-list.js    Builds the grouped voice dropdown (panel and popup)
+popup/                 Settings popup (toolbar icon): popup.html, popup.js, popup.css
+icons/                 Extension icons (16, 48, 128 px)
+tools/make-icons.js    Redraws the icons (node tools/make-icons.js); not part of the extension
 backend/src/index.js   Cloudflare Worker: prompts, Gemini call, CORS, rate limit
 backend/wrangler.toml  Worker settings (name, rate limit)
 ```
-
-The settings popup (`popup/`) arrives in Phase 5.
 
 ## Backend setup (Cloudflare Worker)
 
@@ -117,6 +120,42 @@ The pick is saved in `chrome.storage.sync`, so it follows you to other Chrome br
 If no Indian voice is installed, the panel shows a one-time tip to install English (India) or Hindi voices (Windows Settings → Time & language → Speech). Dismissing it is remembered in `chrome.storage.local`. If no English or Indian voice is installed at all, answers stay text-only with a note.
 
 Speech stops when the panel is closed, another level or Regenerate is clicked, you move to another problem, or the tab is hidden. Error messages are never read aloud.
+
+## Settings, shortcuts and the panel
+
+**Settings popup.** Click the CodeWhisper icon in the Chrome toolbar (pin it from the puzzle-piece menu) to set:
+
+- the explanation language
+- the voice, using the same grouped list as the panel
+- the speed
+- auto-play
+- the theme: Dark, Light, or Match LeetCode
+
+The popup also clears cached answers and shows the keyboard shortcuts. Settings are saved in `chrome.storage.sync`, one key per setting. The panel and popup update each other live through `chrome.storage.onChanged`, and settings survive page reloads.
+
+**Themes.** Match LeetCode follows LeetCode's own dark mode: it watches for the `dark` class on `<html>` (`SELECTORS.darkModeClass`). In the popup, which has no LeetCode page to match, it follows the system's light/dark setting.
+
+**Panel.**
+- **Move and resize:** drag the header to move the panel and the bottom-right corner to resize it. Double-click the header to put it back in the default corner. Position and size are remembered in `chrome.storage.local`, and the panel is kept inside the window when the window gets smaller.
+- **Explain button:** it can be dragged too, and its position is remembered.
+- **Minimize:** **–** collapses the panel to its header, and clicking it again expands it.
+- **Extension reloaded:** a **Refresh page** button appears if the extension was reloaded while the tab was open.
+
+**Keyboard shortcuts.** These can be changed at `chrome://extensions/shortcuts`:
+
+| Keys | Action |
+| --- | --- |
+| Alt+Shift+H | Hint |
+| Alt+Shift+A | Approach |
+| Alt+Shift+F | Full walkthrough |
+| Alt+Shift+S | Stop the voice |
+
+A shortcut opens the panel if it is closed. The level buttons show their shortcut in a tooltip.
+
+**Accessibility.**
+- Every button has an `aria-label`, the answer area is a live region, and focus outlines are visible.
+- The panel and popup work with Tab, Enter and Escape. Escape closes the panel when focus is inside it, and closes the popup.
+- The thinking animation stops when the system asks for reduced motion.
 
 ## Prompts
 

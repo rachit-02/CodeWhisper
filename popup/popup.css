@@ -1,0 +1,234 @@
+/* CodeWhisper settings popup: same dark style and orange accent as the
+   panel, with a light theme (class cw-theme-light on <html>). */
+
+:root {
+  --cw-accent: #ffa116;
+  --cw-accent-hover: #ffb84d;
+  --cw-on-accent: #1a1a1a;
+  --cw-bg: #1e1e1e;
+  --cw-surface: #2a2a2a;
+  --cw-border: #3a3a3a;
+  --cw-border-strong: #4a4a4a;
+  --cw-text: #e6e6e6;
+  --cw-muted: #a0a0a0;
+  --cw-accent-text: #ffa116;
+  --cw-link: #ffb84d;
+  --cw-focus: #ffa116;
+  color-scheme: dark;
+}
+
+:root.cw-theme-light {
+  --cw-bg: #ffffff;
+  --cw-surface: #f3f4f6;
+  --cw-border: #e1e4e8;
+  --cw-border-strong: #c9ced6;
+  --cw-text: #1f2328;
+  --cw-muted: #636c76;
+  --cw-accent-text: #b45309;
+  --cw-link: #b45309;
+  --cw-focus: #b45309;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 330px;
+  margin: 0;
+  background: var(--cw-bg);
+  color: var(--cw-text);
+  font: 400 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: 2px;
+}
+
+.cw-popup-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cw-border);
+}
+
+.cw-popup-header img {
+  border-radius: 6px;
+}
+
+.cw-popup-header h1 {
+  margin: 0;
+  color: var(--cw-accent-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+main {
+  padding: 4px 16px 8px;
+}
+
+.cw-field {
+  margin: 12px 0 0;
+  padding: 0;
+  border: none;
+}
+
+.cw-field legend,
+.cw-label {
+  display: block;
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--cw-muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Segmented "pill" choices built from radio buttons */
+.cw-pills {
+  display: flex;
+  gap: 4px;
+}
+
+.cw-pill {
+  flex: 1;
+  position: relative;
+}
+
+.cw-pill input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.cw-pill span {
+  display: block;
+  padding: 6px 4px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: 8px;
+  background: var(--cw-surface);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.cw-pill input:hover + span {
+  border-color: var(--cw-accent);
+}
+
+.cw-pill input:checked + span {
+  border-color: var(--cw-accent);
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
+  font-weight: 600;
+}
+
+.cw-pill input:focus-visible + span {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: 2px;
+}
+
+select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: 8px;
+  background: var(--cw-surface);
+  color: var(--cw-text);
+  font: inherit;
+}
+
+.cw-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  cursor: pointer;
+}
+
+.cw-check input {
+  margin: 0;
+  accent-color: var(--cw-accent);
+  cursor: pointer;
+}
+
+.cw-switch {
+  margin-top: 0;
+  font-weight: 600;
+}
+
+.cw-hint,
+.cw-status {
+  margin: 6px 0 0;
+  color: var(--cw-muted);
+  font-size: 12px;
+}
+
+.cw-status:empty {
+  display: none;
+}
+
+.cw-button {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: 8px;
+  background: var(--cw-surface);
+  color: var(--cw-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cw-button:hover {
+  border-color: var(--cw-accent);
+}
+
+.cw-shortcuts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cw-shortcuts li {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+
+.cw-shortcuts kbd {
+  padding: 0 6px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: 4px;
+  background: var(--cw-surface);
+  font: 12px/1.6 Consolas, Menlo, Monaco, "Courier New", monospace;
+}
+
+.cw-link-button {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--cw-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cw-popup-footer {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--cw-border);
+  color: var(--cw-muted);
+  font-size: 12px;
+}
+
+.cw-popup-footer a {
+  color: var(--cw-link);
+}

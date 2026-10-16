@@ -129,6 +129,7 @@ function cwCreateCodeBox(code, language) {
   copyButton.type = 'button';
   copyButton.className = 'cw-copy';
   copyButton.textContent = 'Copy';
+  copyButton.setAttribute('aria-label', `Copy ${language || ''} code`.replace(/\s+/g, ' '));
 
   let resetTimer = null;
   copyButton.addEventListener('click', async () => {

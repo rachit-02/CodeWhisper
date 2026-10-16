@@ -1,7 +1,68 @@
 /* CodeWhisper styles. Everything is prefixed with "cw-" so it cannot
-   clash with LeetCode's own classes. */
+   clash with LeetCode's own classes.
 
-/* ---------- Floating "Explain" button ---------- */
+   Colors are tokens (CSS variables). The dark theme is the default; the
+   light theme (class cw-theme-light on the panel) only redefines them. */
+
+#cw-panel,
+#cw-explain-btn {
+  --cw-accent: #ffa116;
+  --cw-accent-hover: #ffb84d;
+  --cw-on-accent: #1a1a1a;
+  --cw-focus: #ffa116;
+}
+
+#cw-panel {
+  --cw-bg: #1e1e1e;
+  --cw-surface: #2a2a2a;
+  --cw-surface-soft: #242424;
+  --cw-code-bg: #121212;
+  --cw-code-bar: #1a1a1a;
+  --cw-border: #3a3a3a;
+  --cw-border-strong: #4a4a4a;
+  --cw-text: #e6e6e6;
+  --cw-text-soft: #cfcfcf;
+  --cw-text-strong: #f0f0f0;
+  --cw-muted: #a0a0a0;
+  --cw-accent-text: #ffa116; /* orange used for text: darker in light theme */
+  --cw-link: #ffb84d;
+  --cw-error: #ff8a80;
+  --cw-inline-code: #ffd08a;
+  --cw-speaking-bg: rgba(255, 161, 22, 0.22);
+  --cw-speaking-text: #ffffff;
+  --cw-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+#cw-panel.cw-theme-light {
+  --cw-bg: #ffffff;
+  --cw-surface: #f3f4f6;
+  --cw-surface-soft: #fafafa;
+  --cw-code-bg: #f6f8fa;
+  --cw-code-bar: #eceff3;
+  --cw-border: #e1e4e8;
+  --cw-border-strong: #c9ced6;
+  --cw-text: #1f2328;
+  --cw-text-soft: #31363d;
+  --cw-text-strong: #111111;
+  --cw-muted: #636c76;
+  --cw-accent-text: #b45309;
+  --cw-link: #b45309;
+  --cw-error: #c62828;
+  --cw-inline-code: #9a3412;
+  --cw-speaking-bg: rgba(255, 161, 22, 0.3);
+  --cw-speaking-text: #111111;
+  --cw-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  --cw-focus: #b45309;
+}
+
+/* Visible keyboard focus everywhere in our UI */
+#cw-explain-btn:focus-visible,
+#cw-panel :focus-visible {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: 2px;
+}
+
+/* ---------- Floating "Explain" button (draggable) ---------- */
 #cw-explain-btn {
   position: fixed;
   right: 24px;
@@ -10,15 +71,21 @@
   padding: 10px 18px;
   border: none;
   border-radius: 999px;
-  background: #ffa116;
-  color: #1a1a1a;
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
   font: 600 14px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  touch-action: none; /* lets pointer events drag it on touch screens */
+  user-select: none;
 }
 
 #cw-explain-btn:hover {
-  background: #ffb84d;
+  background: var(--cw-accent-hover);
+}
+
+#cw-explain-btn.cw-dragging {
+  cursor: grabbing;
 }
 
 /* ---------- Panel ---------- */
@@ -33,12 +100,12 @@
   max-height: 70vh;
   flex-direction: column;
   box-sizing: border-box;
-  border: 1px solid #3a3a3a;
+  border: 1px solid var(--cw-border);
   border-radius: 12px;
-  background: #1e1e1e;
-  color: #e6e6e6;
+  background: var(--cw-bg);
+  color: var(--cw-text);
   font: 400 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--cw-shadow);
   overflow: hidden;
 }
 
@@ -46,50 +113,103 @@
   display: flex;
 }
 
+/* After being moved or resized, position and size come from inline styles. */
+#cw-panel.cw-custom-rect {
+  max-width: none;
+  max-height: none;
+}
+
+/* Minimized: only the header is left */
+#cw-panel.cw-minimized {
+  height: auto !important;
+}
+
+#cw-panel.cw-minimized .cw-levels,
+#cw-panel.cw-minimized #cw-output,
+#cw-panel.cw-minimized .cw-footer,
+#cw-panel.cw-minimized .cw-resize {
+  display: none !important;
+}
+
+#cw-panel.cw-minimized .cw-header {
+  border-bottom: none;
+}
+
 #cw-panel .cw-header {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid #3a3a3a;
+  gap: 4px 8px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--cw-border);
+  cursor: move; /* drag the panel by its header */
+  user-select: none;
+  touch-action: none;
 }
 
 #cw-panel .cw-title {
-  margin-right: auto; /* pushes the language picker and close button right */
+  margin-right: auto; /* pushes the controls to the right */
   font-weight: 600;
-  color: #ffa116;
+  color: var(--cw-accent-text);
 }
 
 /* Explanation language picker (English / Hinglish) */
 #cw-panel .cw-lang {
-  margin-right: 8px;
   padding: 3px 6px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--cw-border-strong);
   border-radius: 6px;
-  background: #2a2a2a;
-  color: #e6e6e6;
+  background: var(--cw-surface);
+  color: var(--cw-text);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
+#cw-panel .cw-autoplay {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--cw-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#cw-panel .cw-autoplay input {
+  margin: 0;
+  accent-color: var(--cw-accent);
+  cursor: pointer;
+}
+
+#cw-panel .cw-window-buttons {
+  display: flex;
+  gap: 2px;
+}
+
+#cw-panel .cw-minimize,
 #cw-panel .cw-close {
-  padding: 0 4px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border: none;
+  border-radius: 6px;
   background: transparent;
-  color: #a0a0a0;
-  font-size: 20px;
+  color: var(--cw-muted);
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
 
+#cw-panel .cw-minimize:hover,
 #cw-panel .cw-close:hover {
-  color: #ffffff;
+  background: var(--cw-surface);
+  color: var(--cw-text-strong);
 }
 
 /* ---------- Level buttons ---------- */
 #cw-panel .cw-levels {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
   padding: 12px 14px;
 }
@@ -97,17 +217,17 @@
 #cw-panel .cw-level {
   flex: 1;
   padding: 8px 6px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--cw-border-strong);
   border-radius: 8px;
-  background: #2a2a2a;
-  color: #e6e6e6;
+  background: var(--cw-surface);
+  color: var(--cw-text);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
 
 #cw-panel .cw-level:hover {
-  border-color: #ffa116;
+  border-color: var(--cw-accent);
 }
 
 #cw-panel .cw-level:disabled {
@@ -116,18 +236,89 @@
 }
 
 #cw-panel .cw-level.cw-active {
-  border-color: #ffa116;
-  background: #ffa116;
-  color: #1a1a1a;
+  border-color: var(--cw-accent);
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
   font-weight: 600;
 }
 
 /* ---------- Output ---------- */
 #cw-output {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 4px 14px 14px;
   overflow-y: auto;
-  color: #cfcfcf;
+  color: var(--cw-text-soft);
   white-space: pre-wrap;
+}
+
+#cw-output.cw-loading {
+  color: var(--cw-muted);
+}
+
+#cw-output.cw-error {
+  color: var(--cw-error);
+}
+
+/* "Thinking" indicator: three dots that pulse one after another */
+#cw-output .cw-thinking {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+#cw-output .cw-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cw-accent);
+  animation: cw-pulse 1.2s ease-in-out infinite;
+}
+
+#cw-output .cw-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+#cw-output .cw-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes cw-pulse {
+  0%, 80%, 100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* No animation for people who asked their system for less motion */
+@media (prefers-reduced-motion: reduce) {
+  #cw-output .cw-dot {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* "Refresh page" button shown after the extension was reloaded */
+#cw-output .cw-refresh {
+  display: block;
+  margin-top: 10px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#cw-output .cw-refresh:hover {
+  background: var(--cw-accent-hover);
 }
 
 /* ---------- Formatted AI answer (built by content/render.js) ---------- */
@@ -143,7 +334,7 @@
 #cw-output.cw-answer .cw-heading,
 #cw-output.cw-answer strong {
   font-weight: 600;
-  color: #f0f0f0;
+  color: var(--cw-text-strong);
 }
 
 #cw-output.cw-answer ul,
@@ -167,17 +358,17 @@
 #cw-output.cw-answer .cw-inline-code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: #2f2f2f;
-  color: #ffd08a;
+  background: var(--cw-surface);
+  color: var(--cw-inline-code);
   font: 12px/1.4 Consolas, Menlo, Monaco, "Courier New", monospace;
 }
 
 /* Code box with a Copy button */
 #cw-output.cw-answer .cw-code {
   margin: 0 0 10px;
-  border: 1px solid #3a3a3a;
+  border: 1px solid var(--cw-border);
   border-radius: 8px;
-  background: #121212;
+  background: var(--cw-code-bg);
   overflow: hidden;
 }
 
@@ -186,24 +377,24 @@
   align-items: center;
   justify-content: space-between;
   padding: 4px 6px 4px 10px;
-  border-bottom: 1px solid #3a3a3a;
-  background: #1a1a1a;
-  color: #a0a0a0;
+  border-bottom: 1px solid var(--cw-border);
+  background: var(--cw-code-bar);
+  color: var(--cw-muted);
   font-size: 12px;
 }
 
 #cw-output.cw-answer .cw-copy {
   padding: 3px 10px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--cw-border-strong);
   border-radius: 6px;
-  background: #2a2a2a;
-  color: #e6e6e6;
+  background: var(--cw-surface);
+  color: var(--cw-text);
   font: inherit;
   cursor: pointer;
 }
 
 #cw-output.cw-answer .cw-copy:hover {
-  border-color: #ffa116;
+  border-color: var(--cw-accent);
 }
 
 #cw-output.cw-answer pre {
@@ -211,7 +402,7 @@
   padding: 10px;
   overflow-x: auto; /* long lines scroll sideways instead of wrapping */
   background: transparent;
-  color: #e6e6e6;
+  color: var(--cw-text);
   font: 12px/1.5 Consolas, Menlo, Monaco, "Courier New", monospace;
   white-space: pre;
   tab-size: 4;
@@ -227,46 +418,20 @@
 /* Sentence currently being read aloud */
 #cw-output.cw-answer .cw-sentence.cw-speaking {
   border-radius: 3px;
-  background: rgba(255, 161, 22, 0.22);
-  color: #ffffff;
+  background: var(--cw-speaking-bg);
+  color: var(--cw-speaking-text);
 }
 
 #cw-output.cw-answer .cw-code.cw-speaking {
-  border-color: #ffa116;
-}
-
-#cw-output.cw-loading {
-  color: #a0a0a0;
-  font-style: italic;
-}
-
-#cw-output.cw-error {
-  color: #ff8a80;
-}
-
-/* ---------- Auto-play toggle (header) ---------- */
-#cw-panel .cw-autoplay {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-right: 8px;
-  color: #a0a0a0;
-  font-size: 12px;
-  cursor: pointer;
-  user-select: none;
-}
-
-#cw-panel .cw-autoplay input {
-  margin: 0;
-  accent-color: #ffa116;
-  cursor: pointer;
+  border-color: var(--cw-accent);
 }
 
 /* ---------- Footer: cached label + voice controls ---------- */
 #cw-panel .cw-footer {
   display: none; /* shown (cw-visible) once an answer is on screen */
+  flex-shrink: 0;
   padding: 8px 14px 10px;
-  border-top: 1px solid #3a3a3a;
+  border-top: 1px solid var(--cw-border);
 }
 
 #cw-panel .cw-footer.cw-visible {
@@ -286,9 +451,9 @@
 
 #cw-panel .cw-cached-label {
   padding: 1px 8px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--cw-border-strong);
   border-radius: 999px;
-  color: #a0a0a0;
+  color: var(--cw-muted);
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -311,12 +476,13 @@
 #cw-panel .cw-play,
 #cw-panel .cw-stop,
 #cw-panel .cw-replay,
-#cw-panel .cw-speed {
+#cw-panel .cw-speed,
+#cw-panel .cw-tip-dismiss {
   padding: 4px 9px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--cw-border-strong);
   border-radius: 6px;
-  background: #2a2a2a;
-  color: #e6e6e6;
+  background: var(--cw-surface);
+  color: var(--cw-text);
   font: inherit;
   font-size: 12px;
   line-height: 1.4;
@@ -331,14 +497,15 @@
 #cw-panel .cw-play:hover,
 #cw-panel .cw-stop:hover,
 #cw-panel .cw-replay:hover,
-#cw-panel .cw-speed:hover {
-  border-color: #ffa116;
+#cw-panel .cw-speed:hover,
+#cw-panel .cw-tip-dismiss:hover {
+  border-color: var(--cw-accent);
 }
 
 #cw-panel .cw-speed.cw-active {
-  border-color: #ffa116;
-  background: #ffa116;
-  color: #1a1a1a;
+  border-color: var(--cw-accent);
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
   font-weight: 600;
 }
 
@@ -348,7 +515,7 @@
 }
 
 #cw-panel .cw-footer button:disabled:hover {
-  border-color: #4a4a4a;
+  border-color: var(--cw-border-strong);
 }
 
 /* "No sound? Try a different voice" link, shown for online voices */
@@ -358,7 +525,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  color: #ffb84d;
+  color: var(--cw-link);
   font: inherit;
   font-size: 12px;
   text-decoration: underline;
@@ -369,17 +536,13 @@
   display: inline-block;
 }
 
-#cw-panel .cw-voice-hint:hover {
-  color: #ffd08a;
-}
-
 /* Voice picker */
 #cw-panel .cw-voice-picker {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-  color: #a0a0a0;
+  color: var(--cw-muted);
   font-size: 12px;
 }
 
@@ -387,10 +550,10 @@
   flex: 1;
   min-width: 0;
   padding: 3px 6px;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--cw-border-strong);
   border-radius: 6px;
-  background: #2a2a2a;
-  color: #e6e6e6;
+  background: var(--cw-surface);
+  color: var(--cw-text);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -398,21 +561,10 @@
 
 #cw-panel .cw-voice-select optgroup,
 #cw-panel .cw-voice-select option {
-  background: #2a2a2a;
-  color: #e6e6e6;
+  background: var(--cw-surface);
+  color: var(--cw-text);
 }
 
-#cw-panel .cw-voice-note {
-  margin-top: 6px;
-  color: #a0a0a0;
-  font-size: 12px;
-}
-
-#cw-panel .cw-voice-note:empty {
-  display: none;
-}
-
-/* "Show all voices" toggle next to the voice list */
 #cw-panel .cw-show-all {
   display: flex;
   align-items: center;
@@ -424,8 +576,18 @@
 
 #cw-panel .cw-show-all input {
   margin: 0;
-  accent-color: #ffa116;
+  accent-color: var(--cw-accent);
   cursor: pointer;
+}
+
+#cw-panel .cw-voice-note {
+  margin-top: 6px;
+  color: var(--cw-muted);
+  font-size: 12px;
+}
+
+#cw-panel .cw-voice-note:empty {
+  display: none;
 }
 
 /* One-time tip: install Indian voices */
@@ -435,11 +597,11 @@
   gap: 8px;
   margin-top: 8px;
   padding: 6px 8px;
-  border: 1px solid #4a4a4a;
-  border-left: 3px solid #ffa116;
+  border: 1px solid var(--cw-border-strong);
+  border-left: 3px solid var(--cw-accent);
   border-radius: 6px;
-  background: #242424;
-  color: #cfcfcf;
+  background: var(--cw-surface-soft);
+  color: var(--cw-text-soft);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -455,15 +617,32 @@
 #cw-panel .cw-tip-dismiss {
   flex-shrink: 0;
   padding: 2px 8px;
-  border: 1px solid #4a4a4a;
-  border-radius: 6px;
-  background: #2a2a2a;
-  color: #e6e6e6;
-  font: inherit;
   font-size: 11px;
-  cursor: pointer;
 }
 
-#cw-panel .cw-tip-dismiss:hover {
-  border-color: #ffa116;
+/* ---------- Resize handle (bottom-right corner) ---------- */
+#cw-panel .cw-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  /* three small diagonal lines */
+  background: linear-gradient(
+    135deg,
+    transparent 0 55%,
+    var(--cw-muted) 55% 60%,
+    transparent 60% 70%,
+    var(--cw-muted) 70% 75%,
+    transparent 75% 85%,
+    var(--cw-muted) 85% 90%,
+    transparent 90%
+  );
+  opacity: 0.7;
+}
+
+#cw-panel .cw-resize:hover {
+  opacity: 1;
 }
