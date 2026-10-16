@@ -612,8 +612,9 @@
   }
 
   // Lists the browser's voices in the dropdown: "Automatic" first, then
-  // installed Indian voices, other installed English voices, online voices,
-  // and (only with "Show all voices") installed voices in other languages.
+  // Indian voices (installed first, online ones marked "(online)"), other
+  // installed English voices, the remaining online voices, and (only with
+  // "Show all voices") installed voices in other languages.
   function fillVoiceSelect() {
     const select = part('.cw-voice-select');
     if (!select) return;
@@ -636,7 +637,7 @@
         groups[voice.group].label = voice.group;
         select.appendChild(groups[voice.group]);
       }
-      const option = el('option', '', `${voice.name} (${voice.lang})`);
+      const option = el('option', '', voice.label);
       option.value = voice.voiceURI;
       groups[voice.group].appendChild(option);
     }

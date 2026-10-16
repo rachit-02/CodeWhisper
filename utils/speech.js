@@ -146,28 +146,42 @@ const cwSpeech = (() => {
   };
   const GROUP_ORDER = [GROUPS.indian, GROUPS.english, GROUPS.online, GROUPS.other];
 
-  // Voices for the dropdown: installed Indian voices (en-IN, then hi-IN),
-  // other installed English voices, every online voice, and finally
-  // installed voices in other languages.
-  // Each item is { voiceURI, name, lang, group, isOther }.
+  // Voices for the dropdown, in this order:
+  //   Indian voices: installed en-IN, installed hi-IN, then online Indian
+  //                  voices (e.g. Google हिन्दी), whose label ends in "(online)"
+  //   English:       other installed English voices
+  //   Online voices: the remaining online voices
+  //   Other languages: installed voices in other languages
+  // Each item is { voiceURI, label, group, isOther }.
   function listVoices() {
     const groupOf = (v) => {
+      if (isIndian(v)) return GROUPS.indian; // installed or online
       if (!isLocal(v)) return GROUPS.online;
-      if (isIndian(v)) return GROUPS.indian;
       return isEnglish(v) ? GROUPS.english : GROUPS.other;
     };
     return voices
       .map((v) => {
         const group = groupOf(v);
-        return { voiceURI: v.voiceURI, name: v.name, lang: v.lang, group, isOther: group === GROUPS.other };
+        const online = !isLocal(v);
+        return {
+          voiceURI: v.voiceURI,
+          // The Online group's name already says "online"; elsewhere, say it in the label.
+          label: `${v.name} (${v.lang})${online && group !== GROUPS.online ? ' (online)' : ''}`,
+          group,
+          isOther: group === GROUPS.other,
+          online,
+          isHindi: isHindi(v),
+          name: v.name,
+        };
       })
       .sort(
         (a, b) =>
           GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group) ||
-          // inside "Indian voices", Indian English before Hindi
-          Number(langOf(a) === 'hi-in') - Number(langOf(b) === 'hi-in') ||
+          Number(a.online) - Number(b.online) || // installed before online
+          Number(a.isHindi) - Number(b.isHindi) || // Indian English before Hindi
           a.name.localeCompare(b.name)
-      );
+      )
+      .map(({ voiceURI, label, group, isOther }) => ({ voiceURI, label, group, isOther }));
   }
 
   // '' means "choose automatically". Takes effect from the next sentence.

@@ -107,9 +107,9 @@ Online voices such as Google's are never chosen automatically. On some computers
 The **Voice** dropdown under an answer overrides the automatic choice. It lists, in order:
 
 1. **Automatic (best installed voice)**
-2. **Indian voices:** installed en-IN voices, then hi-IN voices
+2. **Indian voices:** installed en-IN voices (e.g. Heera, Ravi), installed hi-IN voices (e.g. Kalpana, Hemant), then online Indian and Hindi voices, labelled "(online)", e.g. `Google हिन्दी (hi-IN) (online)`
 3. **English:** other installed English voices
-4. **Online voices (may not work on all computers)**
+4. **Online voices (may not work on all computers):** the remaining online voices
 5. **Other languages:** installed voices in other languages, only shown when **Show all voices** is ticked
 
 The pick is saved in `chrome.storage.sync`, so it follows you to other Chrome browsers you are signed in to. If the picked voice is missing on a computer, the automatic choice is used. When an online voice is picked, a **No sound? Try a different voice** link appears under the controls and opens the dropdown. If a picked online voice reports an error, or never finishes a sentence, the extension switches to an installed voice and repeats that sentence.
