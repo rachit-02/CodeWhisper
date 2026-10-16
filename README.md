@@ -97,11 +97,24 @@ If LeetCode changes its layout and something stops being read, fix the `SELECTOR
 
 **Caching.** Every answer is saved in `chrome.storage.local` (the extension's `storage` permission). The key is problem + level + explanation language, plus the code language for Full walkthrough answers, since only those contain code. Clicking a level that already has an answer shows it instantly with a "cached" label, and **Regenerate** fetches a fresh one and replaces it. Only the latest 200 answers are kept.
 
-**Voice.** Answers are read with the browser's built-in speech (no extra service). Only voices installed on the computer (offline voices) are chosen automatically, for both English and Hinglish: an Indian English voice first (e.g. Microsoft Heera or Ravi), then any other English voice (e.g. Microsoft Zira or David). Online voices such as Google's are never chosen automatically. On some computers they play no sound at all while still reporting that they spoke, so the extension cannot detect the problem.
+**Voice.** Answers are read with the browser's built-in speech (no extra service). Only voices installed on the computer (offline voices) are chosen automatically, Indian voices first:
 
-The **Voice** dropdown under an answer overrides the automatic choice. It lists installed voices first (Indian and Hindi at the top), then every online voice under **Online voices (may not work on all computers)**. The pick is saved in `chrome.storage.sync`, so it follows you to other Chrome browsers you are signed in to. If the picked voice is missing on a computer, the automatic choice is used. When an online voice is picked, a **No sound? Try a different voice** link appears under the controls and opens the dropdown. The voice in use is logged to the console.
+- **Hinglish answers:** a Hindi (hi-IN) voice such as Microsoft Kalpana or Hemant, then an Indian English (en-IN) voice such as Microsoft Heera or Ravi, then any English voice.
+- **English answers:** an Indian English (en-IN) voice, then a Hindi (hi-IN) voice, then any English voice (the default one first, e.g. Microsoft Zira or David).
 
-If a picked online voice reports an error, or never finishes a sentence, the extension switches to an installed voice and repeats that sentence. If the computer has no English voice installed, answers stay text-only with a note. On Windows, voices can be added under Settings → Time & language → Speech → Add voices (e.g. English (India)).
+Online voices such as Google's are never chosen automatically. On some computers they play no sound at all while still reporting that they spoke, so the extension cannot detect the problem. The voice in use is logged to the console.
+
+The **Voice** dropdown under an answer overrides the automatic choice. It lists, in order:
+
+1. **Automatic (best installed voice)**
+2. **Indian voices:** installed en-IN voices, then hi-IN voices
+3. **English:** other installed English voices
+4. **Online voices (may not work on all computers)**
+5. **Other languages:** installed voices in other languages, only shown when **Show all voices** is ticked
+
+The pick is saved in `chrome.storage.sync`, so it follows you to other Chrome browsers you are signed in to. If the picked voice is missing on a computer, the automatic choice is used. When an online voice is picked, a **No sound? Try a different voice** link appears under the controls and opens the dropdown. If a picked online voice reports an error, or never finishes a sentence, the extension switches to an installed voice and repeats that sentence.
+
+If no Indian voice is installed, the panel shows a one-time tip to install English (India) or Hindi voices (Windows Settings → Time & language → Speech). Dismissing it is remembered in `chrome.storage.local`. If no English or Indian voice is installed at all, answers stay text-only with a note.
 
 Speech stops when the panel is closed, another level or Regenerate is clicked, you move to another problem, or the tab is hidden. Error messages are never read aloud.
 

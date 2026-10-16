@@ -121,6 +121,19 @@
   const VOICE_STORAGE_KEY = 'cwVoiceURI';
   let savedVoiceURI = '';
 
+  // Explanation language of the answer on screen; the voice is chosen for it.
+  let answerLang = EXPLANATION_LANGUAGES[0].id;
+
+  // Whether the voice list also shows installed voices in other languages.
+  let showAllVoices = false;
+
+  // One-time tip shown when no Indian voice is installed. Its dismissal is
+  // remembered in chrome.storage.local. Starts true so it never flashes
+  // before the saved value has loaded.
+  const TIP_STORAGE_KEY = 'cwIndianVoiceTipDismissed';
+  let tipDismissed = true;
+  let voicesLoaded = false;
+
   function warn(message) {
     console.warn(`${LOG_PREFIX} ${message}`);
   }
@@ -563,21 +576,44 @@
     voice.appendChild(speeds);
 
     // Voice picker (filled in by fillVoiceSelect once voices have loaded)
-    const voicePicker = el('label', 'cw-voice-picker');
+    const voicePicker = el('div', 'cw-voice-picker');
     const voiceSelect = el('select', 'cw-voice-select');
     voiceSelect.title = 'Voice used to read answers';
     voiceSelect.addEventListener('change', () => onVoiceSelected(voiceSelect.value));
-    voicePicker.append(el('span', '', 'Voice'), voiceSelect);
+    const showAll = el('label', 'cw-show-all');
+    showAll.title = 'Also list installed voices in other languages';
+    const showAllBox = el('input');
+    showAllBox.type = 'checkbox';
+    showAllBox.checked = showAllVoices;
+    showAllBox.addEventListener('change', () => {
+      showAllVoices = showAllBox.checked;
+      fillVoiceSelect();
+    });
+    showAll.append(showAllBox, document.createTextNode(' Show all voices'));
+    voicePicker.append(el('span', '', 'Voice'), voiceSelect, showAll);
 
     // Shown when the picked voice is an online one, which is silent on some computers.
     const voiceHint = smallButton('cw-voice-hint', 'No sound? Try a different voice', '', openVoiceSelect);
 
-    footer.append(cacheRow, voice, voiceHint, voicePicker, el('div', 'cw-voice-note'));
+    // One-time tip when no Indian voice is installed.
+    const tip = el('div', 'cw-voice-tip');
+    tip.append(
+      el(
+        'span',
+        '',
+        'Install English (India) or Hindi voices in Windows Settings → Time & language → ' +
+          'Speech for a more natural Indian accent.'
+      ),
+      smallButton('cw-tip-dismiss', 'Dismiss', 'Do not show this tip again', dismissVoiceTip)
+    );
+
+    footer.append(cacheRow, voice, voiceHint, voicePicker, tip, el('div', 'cw-voice-note'));
     return footer;
   }
 
-  // Lists the browser's voices in the dropdown: "Automatic" first, then the
-  // installed voices (Indian & Hindi first), then online voices last.
+  // Lists the browser's voices in the dropdown: "Automatic" first, then
+  // installed Indian voices, other installed English voices, online voices,
+  // and (only with "Show all voices") installed voices in other languages.
   function fillVoiceSelect() {
     const select = part('.cw-voice-select');
     if (!select) return;
@@ -586,8 +622,15 @@
     automatic.value = '';
     select.appendChild(automatic);
 
+    const voices = cwSpeech.listVoices();
+    // A saved voice in another language stays visible even with "Show all" off.
+    if (voices.some((voice) => voice.isOther && voice.voiceURI === savedVoiceURI)) showAllVoices = true;
+    const showAllBox = part('.cw-show-all input');
+    if (showAllBox) showAllBox.checked = showAllVoices;
+
     const groups = {};
-    for (const voice of cwSpeech.listVoices()) {
+    for (const voice of voices) {
+      if (voice.isOther && !showAllVoices) continue;
       if (!groups[voice.group]) {
         groups[voice.group] = el('optgroup');
         groups[voice.group].label = voice.group;
@@ -602,6 +645,21 @@
     select.value = savedVoiceURI;
     if (select.value !== savedVoiceURI) select.value = '';
     updateVoiceHint();
+    updateVoiceTip();
+  }
+
+  // Shows the "install Indian voices" tip until it is dismissed.
+  function updateVoiceTip() {
+    const show = voicesLoaded && !tipDismissed && !cwSpeech.hasIndianVoice();
+    part('.cw-voice-tip')?.classList.toggle('cw-visible', show);
+  }
+
+  function dismissVoiceTip() {
+    tipDismissed = true;
+    updateVoiceTip();
+    chrome.storage.local.set({ [TIP_STORAGE_KEY]: true }).catch((error) => {
+      warn(`Could not save the tip dismissal: ${error.message}`);
+    });
   }
 
   // Shows "No sound? Try a different voice" while an online voice is picked.
@@ -641,7 +699,14 @@
     } catch (error) {
       warn(`Could not load the saved voice choice: ${error.message}`);
     }
+    try {
+      const stored = await chrome.storage.local.get(TIP_STORAGE_KEY);
+      tipDismissed = Boolean(stored[TIP_STORAGE_KEY]);
+    } catch (error) {
+      warn(`Could not load the tip setting: ${error.message}`);
+    }
     await cwSpeech.whenVoicesReady();
+    voicesLoaded = true;
     fillVoiceSelect();
     cwSpeech.onVoicesChanged(fillVoiceSelect);
   }
@@ -713,10 +778,14 @@
       return;
     }
     const items = speechItems;
-    const started = await cwSpeech.play(items.map((item) => item.text), {
-      onSentence: (index) => highlightSentence(items, index),
-      onStateChange: updateVoiceControls,
-    });
+    const started = await cwSpeech.play(
+      items.map((item) => item.text),
+      {
+        onSentence: (index) => highlightSentence(items, index),
+        onStateChange: updateVoiceControls,
+      },
+      { lang: answerLang }
+    );
     if (!started && items === speechItems) {
       setVoiceNote(
         'No voice is installed on this computer, so answers are text-only. You can pick an ' +
@@ -857,6 +926,7 @@
         if (isStale(context.slug)) return;
         if (cachedText) {
           console.log(`${LOG_PREFIX} Showing cached answer (${cacheKey}).`);
+          answerLang = lang;
           showAnswer(cachedText, { cached: true });
           return;
         }
@@ -867,6 +937,7 @@
       if (isStale(context.slug)) return;
       await cwCacheSet(cacheKey, text);
       if (isStale(context.slug)) return;
+      answerLang = lang;
       showAnswer(text, { cached: false });
     } catch (error) {
       if (request !== latestRequest) return;
