@@ -14,6 +14,24 @@ function cwCacheKey({ slug, level, lang, language }) {
   return CW_CACHE_PREFIX + parts.join('|');
 }
 
+// Short fingerprint of a text (FNV-1a hash), so a cache key can depend on
+// code or input without containing all of it.
+function cwHash(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+// Key for "Why did it fail?" answers ("mistake" and "mistake_fix"): the same
+// failure (same code, status and failing input) is never sent twice, e.g.
+// "cwAnswer:two-sum|mistake|english|Wrong Answer|3f2a9c1d|77b0e412".
+function cwMistakeCacheKey({ slug, level, lang, status, code, input }) {
+  return CW_CACHE_PREFIX + [slug, level, lang, status, cwHash(code || ''), cwHash(input || '')].join('|');
+}
+
 // Returns the saved answer text, or null if there is none.
 async function cwCacheGet(key) {
   try {

@@ -39,6 +39,16 @@
     // Class LeetCode puts on <html> while its dark mode is on (for the
     // "Match LeetCode" theme).
     darkModeClass: 'dark',
+
+    // ----- Run / Submit results (only for the fallback: normally results
+    // are read from LeetCode's network responses by injected.js) -----
+    // The Run and Submit buttons; a click on one starts watching the page.
+    runButton: ['[data-e2e-locator="console-run-button"]'],
+    submitButton: ['[data-e2e-locator="console-submit-button"]'],
+    // The result heading, e.g. "Wrong Answer" (after Submit, then after Run).
+    resultStatus: ['[data-e2e-locator="submission-result"]', '[data-e2e-locator="console-result"]'],
+    // Labels shown above the failing case's values in the result panel.
+    resultLabels: { input: ['Input', 'Last Executed Input'], output: ['Output'], expected: ['Expected'] },
   };
 
   // Language names exactly as LeetCode shows them in the dropdown.
@@ -134,6 +144,37 @@
 
   // Keyboard shortcuts as the user has them, e.g. { 'cw-hint': 'Alt+Shift+H' }.
   let shortcuts = {};
+
+  // ---------- "Why did it fail?" ----------
+
+  // Results that count as a failure, named exactly as LeetCode shows them.
+  const FAILURE_STATUSES = [
+    'Wrong Answer',
+    'Time Limit Exceeded',
+    'Memory Limit Exceeded',
+    'Runtime Error',
+    'Compile Error',
+    'Output Limit Exceeded',
+  ];
+
+  // The two extra modes. They work like the levels, but need a failed result.
+  const MISTAKE_LEVEL = { id: 'mistake', label: 'Why did it fail?', loading: 'Looking at why it failed' };
+  const FIX_LEVEL = { id: 'mistake_fix', label: 'Fixed code', loading: 'Fixing your code' };
+
+  const RESULT_MESSAGE_TYPE = 'CW_RESULT'; // sent by content/injected.js
+  const SUCCESS_TOAST_DURATION = 6000; // the "Accepted!" toast hides itself after this (ms)
+  const DOM_RESULT_TIMEOUT = 30000; // stop watching the page this long after Run/Submit (ms)
+  const NETWORK_GRACE = 2500; // wait this long for the network result before reading the page (ms)
+  const TOAST_ID = 'cw-toast';
+
+  // The latest failed Run/Submit on this problem, or null. Cleared when you
+  // move to another problem or a later run is accepted.
+  let lastFailure = null;
+  // The page watch started by the latest Run/Submit click (DOM fallback).
+  let domWatch = null;
+  let toastTimer = null;
+  // True while an answer is being fetched (buttons are greyed out).
+  let isBusy = false;
 
   function warn(message) {
     console.warn(`${LOG_PREFIX} ${message}`);
@@ -530,6 +571,7 @@
         const rect = button.getBoundingClientRect();
         buttonPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
         saveLocal(BUTTON_POS_KEY, buttonPos);
+        positionToast(); // a toast follows the button
       },
     });
     return button;
@@ -769,6 +811,12 @@
       levels.appendChild(button);
     }
 
+    // "Why did it fail?": enabled once a Run/Submit on this problem fails.
+    const mistakeRow = el('div', 'cw-mistake-row');
+    const mistake = smallButton('cw-mistake', '❌ Why did it fail?', 'Why did it fail?', () => onLevelClick(MISTAKE_LEVEL));
+    mistake.disabled = true;
+    mistakeRow.appendChild(mistake);
+
     // Output area where the explanation text will go. Screen readers announce
     // changes to it (aria-live).
     const output = el('div', '', DEFAULT_OUTPUT);
@@ -781,7 +829,7 @@
     resize.title = 'Drag to resize';
     makeResizable(resize);
 
-    panel.append(header, levels, output, createFooter(), resize);
+    panel.append(header, levels, mistakeRow, output, createFooter(), resize);
     return panel;
   }
 
@@ -796,6 +844,12 @@
       smallButton('cw-regenerate', '↻ Regenerate', 'Ask the AI for a fresh answer', () => {
         if (activeLevel) onLevelClick(activeLevel, { regenerate: true });
       })
+    );
+
+    // Under a "Why did it fail?" answer: ask for the code with the bug fixed.
+    const fixRow = el('div', 'cw-fix-row');
+    fixRow.appendChild(
+      smallButton('cw-fix', '🛠 Show fixed code', 'Show my code with this bug fixed', () => onLevelClick(FIX_LEVEL))
     );
 
     const voice = el('div', 'cw-voice');
@@ -845,7 +899,7 @@
       smallButton('cw-tip-dismiss', 'Dismiss', 'Dismiss this tip', dismissVoiceTip)
     );
 
-    footer.append(cacheRow, voice, voiceHint, voicePicker, tip, el('div', 'cw-voice-note'));
+    footer.append(cacheRow, fixRow, voice, voiceHint, voicePicker, tip, el('div', 'cw-voice-note'));
     return footer;
   }
 
@@ -948,6 +1002,7 @@
     speechItems = buildSpeechItems(output);
     part('.cw-footer')?.classList.add('cw-visible');
     part('.cw-cache-row')?.classList.toggle('cw-visible', cached);
+    part('.cw-fix-row')?.classList.toggle('cw-visible', activeLevel === MISTAKE_LEVEL);
     setVoiceNote('');
     updateVoiceControls(cwSpeech.getState());
 
@@ -1197,30 +1252,38 @@
 
   // Greys out the level buttons while an explanation is on its way.
   function setBusy(busy) {
-    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level, #${PANEL_ID} .cw-regenerate`)) {
+    isBusy = busy;
+    for (const button of document.querySelectorAll(
+      `#${PANEL_ID} .cw-level, #${PANEL_ID} .cw-regenerate, #${PANEL_ID} .cw-fix`
+    )) {
       button.disabled = busy;
     }
+    updateMistakeButton();
   }
 
   // Asks the background script (background.js) to call the backend.
   // Resolves to the explanation text; throws an Error with a message that
   // can be shown to the user.
-  async function requestExplanation(context, level, lang) {
+  // For "Why did it fail?", `failure` is the failed result: its code (the
+  // code that was actually run) is sent instead of the editor's current code.
+  async function requestExplanation(context, level, lang, failure = null) {
+    const payload = {
+      title: context.title,
+      description: context.description,
+      code: failure?.code || context.code,
+      language: context.language,
+      problemType: context.problemType,
+      schema: context.schema ? context.schema.text : '',
+      level: level.id,
+      lang,
+    };
+    if (failure) {
+      const { status, input, expected, output, stdout, error, passed, total } = failure;
+      payload.failure = { status, input, expected, output, stdout, error, passed, total };
+    }
     let response;
     try {
-      response = await chrome.runtime.sendMessage({
-        type: 'CW_EXPLAIN',
-        payload: {
-          title: context.title,
-          description: context.description,
-          code: context.code,
-          language: context.language,
-          problemType: context.problemType,
-          schema: context.schema ? context.schema.text : '',
-          level: level.id,
-          lang,
-        },
-      });
+      response = await chrome.runtime.sendMessage({ type: 'CW_EXPLAIN', payload });
     } catch (error) {
       // Happens when the extension was reloaded but this tab was not.
       throw refreshNeededError();
@@ -1230,20 +1293,27 @@
     return response.text;
   }
 
-  // Shows the answer for a level: from the cache if we have one, otherwise
-  // from the backend. With { regenerate: true } the cache is skipped and the
-  // fresh answer replaces it.
+  // Shows the answer for a level (or for "Why did it fail?" / "Show fixed
+  // code"): from the cache if we have one, otherwise from the backend. With
+  // { regenerate: true } the cache is skipped and the fresh answer replaces it.
   async function onLevelClick(level, { regenerate = false } = {}) {
     stopSpeaking();
+    hideToast();
+    const isMistake = level === MISTAKE_LEVEL || level === FIX_LEVEL;
+    // The failure being explained; kept even if a newer result arrives meanwhile.
+    const failure = isMistake ? lastFailure : null;
     activeLevel = level;
     const lang = settings.lang; // the setting could change while we wait
 
-    // Highlight the clicked level button
+    // Highlight the clicked button ("Show fixed code" keeps "Why did it fail?" lit)
     for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
       const active = button.dataset.level === level.id;
       button.classList.toggle('cw-active', active);
       button.setAttribute('aria-pressed', String(active));
     }
+    const mistakeButton = part('.cw-mistake');
+    mistakeButton?.classList.toggle('cw-active', isMistake);
+    mistakeButton?.setAttribute('aria-pressed', String(isMistake));
 
     const request = ++latestRequest;
     // True if a newer click happened, or the user moved to another problem,
@@ -1266,13 +1336,22 @@
           'Could not read the problem from this page. Open the Description tab and try again.'
         );
       }
+      if (isMistake && (!failure || failure.slug !== context.slug)) {
+        throw new Error('Run or submit your code first. When it fails, I can explain why.');
+      }
 
-      const cacheKey = cwCacheKey({
-        slug: context.slug,
-        level: level.id,
-        lang,
-        language: context.language,
-      });
+      // Mistake answers are keyed by the failed code, status and input, so the
+      // same failure never calls the backend twice.
+      const cacheKey = isMistake
+        ? cwMistakeCacheKey({
+            slug: context.slug,
+            level: level.id,
+            lang,
+            status: failure.status,
+            code: failure.code || context.code,
+            input: failure.input,
+          })
+        : cwCacheKey({ slug: context.slug, level: level.id, lang, language: context.language });
 
       if (!regenerate) {
         const cachedText = await cwCacheGet(cacheKey);
@@ -1285,8 +1364,8 @@
         }
       }
 
-      setOutput(`Thinking about your ${level.label.toLowerCase()}`, 'loading');
-      const text = await requestExplanation(context, level, lang);
+      setOutput(level.loading || `Thinking about your ${level.label.toLowerCase()}`, 'loading');
+      const text = await requestExplanation(context, level, lang, failure);
       if (isStale(context.slug)) return;
       await cwCacheSet(cacheKey, text);
       if (isStale(context.slug)) return;
@@ -1308,12 +1387,201 @@
     latestRequest++; // drop any request still in progress for the old problem
     stopSpeaking();
     activeLevel = null;
+    // A failed result belongs to the problem it came from.
+    lastFailure = null;
+    domWatch = null;
+    hideToast();
     setBusy(false);
     setOutput(DEFAULT_OUTPUT);
-    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level`)) {
+    for (const button of document.querySelectorAll(`#${PANEL_ID} .cw-level, #${PANEL_ID} .cw-mistake`)) {
       button.classList.remove('cw-active');
       button.setAttribute('aria-pressed', 'false');
     }
+  }
+
+  // ---------- Run / Submit results ----------
+
+  function hasFailure() {
+    return Boolean(lastFailure && lastFailure.slug === getProblemSlug());
+  }
+
+  // "Why did it fail?" is enabled only when this problem has a failed result.
+  function updateMistakeButton() {
+    const button = part('.cw-mistake');
+    if (!button) return;
+    const failed = hasFailure();
+    button.disabled = isBusy || !failed;
+    button.textContent = failed ? `❌ Why did it fail? (${lastFailure.status})` : '❌ Why did it fail?';
+    const label = failed
+      ? `Why did it fail? Last result: ${lastFailure.status}`
+      : 'Why did it fail? Run or submit your code first';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  }
+
+  // A Run/Submit finished: from injected.js (network) or read from the page.
+  function onResult(result) {
+    const slug = getProblemSlug();
+    if (!slug || !result || !result.status) return;
+    if (domWatch) domWatch.done = true; // no need to read the page any more
+    console.log(`${LOG_PREFIX} ${result.kind === 'run' ? 'Run' : 'Submit'} result: ${result.status}`, result);
+
+    if (FAILURE_STATUSES.includes(result.status)) {
+      lastFailure = { ...result, slug };
+      updateMistakeButton();
+      showToast({
+        type: 'failure',
+        text: `❌ ${result.status} — Why did this fail?`,
+        onClick: () => {
+          openPanel({ focus: true });
+          onLevelClick(MISTAKE_LEVEL);
+        },
+      });
+    } else if (result.status === 'Accepted') {
+      lastFailure = null;
+      updateMistakeButton();
+      // A Run only checks the sample cases, so only celebrate a Submit.
+      if (result.kind !== 'submit') return;
+      showToast({
+        type: 'success',
+        text: '✅ Accepted! Want the optimal approach?',
+        autoHide: SUCCESS_TOAST_DURATION,
+        onClick: () => {
+          openPanel({ focus: true });
+          onLevelClick(LEVELS.find((level) => level.id === 'full'));
+        },
+      });
+    }
+  }
+
+  // ---------- Toast (small message next to the Explain button) ----------
+
+  function showToast({ type, text, onClick, autoHide = 0 }) {
+    hideToast();
+    const toast = el('div', `cw-toast-${type}`);
+    toast.id = TOAST_ID;
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    toast.append(
+      smallButton('cw-toast-main', text, text, () => {
+        hideToast();
+        onClick();
+      }),
+      smallButton('cw-toast-close', '×', 'Dismiss', hideToast)
+    );
+    document.body.appendChild(toast);
+    positionToast();
+    if (autoHide) toastTimer = setTimeout(hideToast, autoHide);
+  }
+
+  function hideToast() {
+    clearTimeout(toastTimer);
+    document.getElementById(TOAST_ID)?.remove();
+  }
+
+  // Places the toast just above the Explain button (or below it when the
+  // button is near the top of the window), kept inside the window.
+  function positionToast() {
+    const toast = document.getElementById(TOAST_ID);
+    const button = document.getElementById(BUTTON_ID);
+    if (!toast || !button) return;
+    const b = button.getBoundingClientRect();
+    const t = toast.getBoundingClientRect();
+    let top = b.top - t.height - 8;
+    if (top < EDGE_GAP) top = b.bottom + 8;
+    const left = clamp(b.right - t.width, EDGE_GAP, window.innerWidth - t.width - EDGE_GAP);
+    Object.assign(toast.style, { left: `${left}px`, top: `${top}px` });
+  }
+
+  // ---------- Fallback: read the result from the page ----------
+  //
+  // Normally injected.js reports results from LeetCode's network responses.
+  // If that ever stops working (LeetCode changes how it fetches results),
+  // a Run/Submit click starts watching the page for a new result heading,
+  // waits a little for the network result, and otherwise reads the page.
+
+  function onPageClick(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || !getProblemSlug()) return;
+    const isSubmit = SELECTORS.submitButton.some((selector) => target.closest(selector));
+    const isRun = !isSubmit && SELECTORS.runButton.some((selector) => target.closest(selector));
+    if (isSubmit || isRun) watchPageForResult(isSubmit ? 'submit' : 'run');
+  }
+
+  // The result heading on the page, e.g. { element, text, status: 'Wrong Answer' }.
+  function readPageStatus() {
+    const known = [...FAILURE_STATUSES, 'Accepted'];
+    for (const selector of SELECTORS.resultStatus) {
+      for (const element of document.querySelectorAll(selector)) {
+        const text = element.textContent.trim();
+        const status = known.find((name) => text.startsWith(name));
+        if (status) return { element, text, status };
+      }
+    }
+    return null;
+  }
+
+  function watchPageForResult(kind) {
+    const slug = getProblemSlug();
+    const startedAt = Date.now();
+    const before = readPageStatus(); // the old result, if one is already shown
+    const watch = { done: false, seenAt: 0 };
+    domWatch = watch;
+
+    const timer = setInterval(() => {
+      const finished =
+        watch.done || domWatch !== watch || getProblemSlug() !== slug || Date.now() - startedAt > DOM_RESULT_TIMEOUT;
+      if (finished) {
+        clearInterval(timer);
+        return;
+      }
+      const now = readPageStatus();
+      if (!now || (before && now.element === before.element && now.text === before.text)) return;
+      // A new result is on the page. Give the network result a moment first.
+      if (!watch.seenAt) watch.seenAt = Date.now();
+      if (Date.now() - watch.seenAt < NETWORK_GRACE) return;
+      clearInterval(timer);
+      watch.done = true;
+      warn('Did not see the result in the network traffic; read it from the page instead.');
+      onResult(readPageResult(now, kind));
+    }, 500);
+  }
+
+  // Reads the failing case from the result panel around the status heading.
+  function readPageResult(status, kind) {
+    // Climb to the nearest ancestor that also holds the "Input" label.
+    let container = status.element;
+    for (let i = 0; i < 8 && container.parentElement; i++) {
+      container = container.parentElement;
+      if (findLabelled(container, SELECTORS.resultLabels.input) !== null) break;
+    }
+    const tests = container.textContent.match(/(\d+)\s*\/\s*(\d+)\s*test\s*cases?\s*passed/i);
+    const isError = status.status === 'Runtime Error' || status.status === 'Compile Error';
+    return {
+      kind,
+      status: status.status,
+      passed: tests ? Number(tests[1]) : null,
+      total: tests ? Number(tests[2]) : null,
+      input: findLabelled(container, SELECTORS.resultLabels.input) || '',
+      output: findLabelled(container, SELECTORS.resultLabels.output) || '',
+      expected: findLabelled(container, SELECTORS.resultLabels.expected) || '',
+      stdout: '',
+      // The error text is usually the first preformatted block in the panel.
+      error: isError ? container.querySelector('pre')?.textContent.trim().slice(0, 4000) || '' : '',
+      code: '', // the editor's current code is used instead
+      lang: '',
+    };
+  }
+
+  // Finds an element whose whole text is one of `labels` (e.g. "Input") and
+  // returns the text right after it, or null.
+  function findLabelled(container, labels) {
+    for (const node of container.querySelectorAll('div, span, p, h3, h4, label')) {
+      if (!labels.includes(node.textContent.trim().replace(/:$/, ''))) continue;
+      const value = node.nextElementSibling || node.parentElement?.nextElementSibling;
+      if (value) return value.textContent.trim().slice(0, 4000);
+    }
+    return null;
   }
 
   // ---------- Page lifecycle ----------
@@ -1332,12 +1600,14 @@
       updateSettingControls();
       updateVoiceControls(cwSpeech.getState());
       updateShortcutHints();
+      updateMistakeButton();
       fillVoiceSelect();
     }
   }
 
   function removeUI() {
     stopSpeaking();
+    hideToast();
     document.getElementById(BUTTON_ID)?.remove();
     getPanel()?.remove();
   }
@@ -1372,6 +1642,21 @@
   }
 
   async function start() {
+    // Load injected.js right away (not only when the code is needed), so it
+    // is already watching when you click Run or Submit.
+    try {
+      injectPageScript();
+    } catch (error) {
+      warn(`Could not load injected.js (${error.message}). Refresh the page.`);
+    }
+    // Results of Run / Submit, reported by injected.js.
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.data?.type !== RESULT_MESSAGE_TYPE) return;
+      onResult(event.data.result);
+    });
+    // Run / Submit clicks start the page-reading fallback.
+    document.addEventListener('click', onPageClick, true);
+
     [settings] = await Promise.all([cwLoadSettings(), loadLocalState()]);
     cwSpeech.setRate(settings.speed);
     cwSpeech.setPreferredVoice(settings.voiceURI);
@@ -1391,6 +1676,7 @@
     window.addEventListener('resize', () => {
       applyPanelRect();
       applyButtonPos();
+      positionToast();
     });
 
     // Stop talking when the user switches to another tab or minimises.

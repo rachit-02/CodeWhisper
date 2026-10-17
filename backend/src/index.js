@@ -23,7 +23,17 @@ const MAX_OUTPUT_TOKENS = 8192;
 const GEMINI_TIMEOUT = 25000;
 
 // Longest input we forward to Gemini (characters). Longer text is cut off.
-const MAX_LENGTHS = { title: 200, language: 40, description: 8000, schema: 8000, code: 12000 };
+const MAX_LENGTHS = {
+  title: 200,
+  language: 40,
+  description: 8000,
+  schema: 8000,
+  code: 12000,
+  // details of a failed run/submission ("Why did this fail?")
+  failureInput: 4000,
+  failureOutput: 2000,
+  failureError: 3000,
+};
 
 // Requests bigger than this are rejected before being read (bytes).
 const MAX_BODY_BYTES = 100000;
@@ -156,7 +166,97 @@ function buildCodeRule(input) {
   return rule;
 }
 
+// ---------- "Why did this fail?" ----------
+
+// The two extra levels: "mistake" explains a failed run/submission,
+// "mistake_fix" returns the user's code with just that bug fixed.
+const MISTAKE_LEVELS = ['mistake', 'mistake_fix'];
+
+// Results that count as a failure, named exactly as LeetCode shows them.
+const FAILURE_STATUSES = [
+  'Wrong Answer',
+  'Time Limit Exceeded',
+  'Memory Limit Exceeded',
+  'Runtime Error',
+  'Compile Error',
+  'Output Limit Exceeded',
+];
+
+const MISTAKE_SHAPE = [
+  'Their code failed on LeetCode. Explain the mistake like a senior helping a junior debug.',
+  'Start directly with what went wrong; no greeting.',
+  'Do NOT give the full corrected solution. Give the fix for this specific bug only;',
+  'a small snippet of just the changed lines is fine, in a fenced code block.',
+  'Stay under 200 words, not counting that snippet.',
+].join(' ');
+
+// What to explain for each kind of failure.
+const MISTAKE_RULES = {
+  'Wrong Answer': [
+    'Walk through the failing input on their code, step by step but briefly, until the output',
+    'goes wrong. Point to the exact line or piece of logic that causes the wrong output, explain',
+    'why, and say how to fix it.',
+  ].join(' '),
+  'Time Limit Exceeded': [
+    'State the time complexity of their current code and why it is too slow for the input sizes',
+    'in the constraints (quote them). Then name the better complexity and the idea to aim for,',
+    'without writing the faster solution.',
+  ].join(' '),
+  'Memory Limit Exceeded': [
+    'State the space complexity of their code, what makes memory grow too large for the',
+    'constraints, and the idea to use less memory.',
+  ].join(' '),
+  'Runtime Error': [
+    'Explain the error in plain words (for example index out of bounds, null pointer, division',
+    'by zero, stack overflow) and which line and which input case triggers it.',
+  ].join(' '),
+  'Compile Error':
+    'Explain the compiler message in simple words, point to the line it refers to, and give the exact fix.',
+  'Output Limit Exceeded': [
+    'Explain what makes their code produce far too much output (often a loop that never ends,',
+    'or debug printing) and how to fix it.',
+  ].join(' '),
+};
+
+const SQL_WRONG_ANSWER_RULE = [
+  'Explain why their result rows differ from the expected ones, for example the wrong JOIN',
+  'type, a missing GROUP BY, NULL handling, duplicates, or a wrong condition. Point to the exact',
+  'clause and say how to fix it.',
+].join(' ');
+
+const MISTAKE_FIX_RULE = [
+  'Their code failed on LeetCode, and the bug has already been explained to them. Return their',
+  'code with only this bug fixed: as few changes as possible, keeping the same structure, names',
+  'and style, and complete so it can be pasted and submitted as is.',
+  'Your whole answer is exactly two parts: ONE sentence (under 25 words) saying what you changed,',
+  'then the full fixed code in ONE fenced code block labelled with its language.',
+  'Do not explain the algorithm again. Nothing after the code block.',
+].join(' ');
+
+function buildMistakeRule(input) {
+  if (input.level === 'mistake_fix') return MISTAKE_FIX_RULE;
+  const { status } = input.failure;
+  const specific =
+    rulesKind(input) === 'sql' && status === 'Wrong Answer' ? SQL_WRONG_ANSWER_RULE : MISTAKE_RULES[status];
+  return `${MISTAKE_SHAPE}\n\n${specific}`;
+}
+
+// The failure details as text for the AI. Empty parts are left out.
+function describeFailure(failure) {
+  const tests = failure.total ? ` (passed ${failure.passed} of ${failure.total} test cases)` : '';
+  const parts = [`Result: ${failure.status}${tests}`];
+  if (failure.input) parts.push(`Failing input:\n${failure.input}`);
+  if (failure.expected) parts.push(`Expected output:\n${failure.expected}`);
+  if (failure.output) parts.push(`My output:\n${failure.output}`);
+  if (failure.stdout) parts.push(`What my code printed (stdout):\n${failure.stdout}`);
+  if (failure.error) parts.push(`Error message:\n${failure.error}`);
+  return parts.join('\n\n');
+}
+
 function buildSystemPrompt(input) {
+  if (MISTAKE_LEVELS.includes(input.level)) {
+    return [PERSONA, LANGUAGE_RULES[input.lang], buildMistakeRule(input)].join('\n\n');
+  }
   const parts = [PERSONA, LANGUAGE_RULES[input.lang], LEVEL_RULES[rulesKind(input)][input.level]];
   if (input.level === 'full') parts.push(buildCodeRule(input));
   return parts.join('\n\n');
@@ -170,7 +270,12 @@ function buildUserPrompt(input) {
     `Problem statement:\n${input.description || '(not available)'}`,
   ];
   if (input.schema) parts.push(`Tables and examples:\n${input.schema}`);
-  parts.push(`My current ${isSql ? 'query' : 'code'}:\n${input.code || '(nothing written yet)'}`);
+  if (input.failure) {
+    parts.push(`My ${isSql ? 'query' : 'code'} that failed:\n${input.code || '(not available)'}`);
+    parts.push(describeFailure(input.failure));
+  } else {
+    parts.push(`My current ${isSql ? 'query' : 'code'}:\n${input.code || '(nothing written yet)'}`);
+  }
   return parts.join('\n\n');
 }
 
@@ -234,9 +339,11 @@ function parseInput(body) {
   if (!Object.hasOwn(LEVEL_RULES, input.problemType)) {
     throw new HttpError(400, 'problemType must be "dsa" or "sql".');
   }
-  if (!Object.hasOwn(LEVEL_RULES.dsa, input.level)) {
-    throw new HttpError(400, 'level must be "hint", "approach" or "full".');
+  const isMistake = MISTAKE_LEVELS.includes(input.level);
+  if (!Object.hasOwn(LEVEL_RULES.dsa, input.level) && !isMistake) {
+    throw new HttpError(400, 'level must be "hint", "approach", "full", "mistake" or "mistake_fix".');
   }
+  if (isMistake) input.failure = parseFailure(body.failure);
   if (!Object.hasOwn(LANGUAGE_RULES, input.lang)) {
     throw new HttpError(400, 'lang must be "english" or "hinglish".');
   }
@@ -244,6 +351,24 @@ function parseInput(body) {
     throw new HttpError(400, 'Send at least the problem title or description.');
   }
   return input;
+}
+
+// Checks the failure details sent with "mistake" and "mistake_fix".
+function parseFailure(failure) {
+  if (!failure || typeof failure !== 'object' || !FAILURE_STATUSES.includes(failure.status)) {
+    throw new HttpError(400, `failure.status must be one of: ${FAILURE_STATUSES.join(', ')}.`);
+  }
+  const count = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+  return {
+    status: failure.status,
+    input: clean(failure.input, MAX_LENGTHS.failureInput),
+    expected: clean(failure.expected, MAX_LENGTHS.failureOutput),
+    output: clean(failure.output, MAX_LENGTHS.failureOutput),
+    stdout: clean(failure.stdout, MAX_LENGTHS.failureOutput),
+    error: clean(failure.error, MAX_LENGTHS.failureError),
+    passed: count(failure.passed),
+    total: count(failure.total),
+  };
 }
 
 // ---------- Gemini ----------

@@ -8,7 +8,7 @@ On any LeetCode problem page, a floating **Explain** button opens a panel with t
 - **Approach** - the idea and the data structure
 - **Full walkthrough** - step by step, with complexity
 
-The extension reads the problem and your code from the page and sends them to a small backend (a Cloudflare Worker), which asks the Gemini API for a casual explanation in English or Hinglish. The text is shown in the panel and read aloud with the browser's Web Speech API. Later it will also explain why a submission failed (Wrong Answer / TLE / Runtime Error).
+The extension reads the problem and your code from the page and sends them to a small backend (a Cloudflare Worker), which asks the Gemini API for a casual explanation in English or Hinglish. The text is shown in the panel and read aloud with the browser's Web Speech API. When a Run or Submit fails (Wrong Answer, TLE, Runtime Error, Compile Error...), it explains why and can show the fixed code.
 
 ## Phases
 
@@ -17,7 +17,7 @@ The extension reads the problem and your code from the page and sends them to a 
 - [x] **Phase 3 - Backend + AI:** Cloudflare Worker calling Gemini, one prompt per level
 - [x] **Phase 4 - Voice + caching:** answers cached locally; spoken sentence by sentence with play/pause/stop/replay, speed, auto-play and highlighting
 - [x] **Phase 5 - Polish:** settings popup, light/dark/LeetCode theme, draggable and resizable panel, keyboard shortcuts, icons, accessibility
-- [ ] **Phase 6 - Explain my mistake:** "Why did this fail?" after a failed submission
+- [x] **Phase 6 - Explain my mistake:** detects Run/Submit results, "Why did this fail?" explanations and fixed code, Accepted toast
 - [ ] **Phase 7 - Publish prep:** error handling, privacy policy, screenshots (icons were added in Phase 5)
 
 ## Run it locally
@@ -36,7 +36,7 @@ After changing the code, click the reload icon on the CodeWhisper card in `chrom
 manifest.json          Extension manifest (MV3)
 background.js          Service worker: forwards explanation requests to the backend, keyboard shortcuts
 content/content.js     Injects the button and panel, reads the problem, watches URL changes
-content/injected.js    Runs inside the page to read the code from the Monaco editor
+content/injected.js    Runs inside the page: reads the editor code, watches Run/Submit results
 content/render.js      Shows the AI answer as formatted text and code boxes (never as raw HTML)
 content/panel.css      Styles, all prefixed with "cw-"
 utils/api.js           Calls the backend (the Worker URL is set here)
@@ -72,9 +72,10 @@ Things you can change at the top of `backend/src/index.js`: `GEMINI_MODEL` (whic
 
 `POST /explain` with JSON `{ title, description, code, language, level, lang, problemType, schema }` returns `{ text }`, or `{ error }` with an error status.
 
-- `level`: `hint`, `approach` or `full`
+- `level`: `hint`, `approach`, `full`, `mistake` (why a run/submission failed) or `mistake_fix` (the code with that bug fixed)
 - `lang`: `english` or `hinglish`
 - `problemType`: `dsa` or `sql`; `schema` is the plain-text table schema for SQL problems
+- `failure` (only for `mistake` and `mistake_fix`): `{ status, input, expected, output, stdout, error, passed, total }`, where `status` is one of Wrong Answer, Time Limit Exceeded, Memory Limit Exceeded, Runtime Error, Compile Error, Output Limit Exceeded
 
 Only requests from a Chrome extension origin are accepted.
 
@@ -157,6 +158,21 @@ A shortcut opens the panel if it is closed. The level buttons show their shortcu
 - The panel and popup work with Tab, Enter and Escape. Escape closes the panel when focus is inside it, and closes the popup.
 - The thinking animation stops when the system asks for reduced motion.
 
+## Explain my mistake
+
+**Detecting results.** `content/injected.js` runs inside the LeetCode page and wraps `window.fetch` and `XMLHttpRequest`. When you click Run or Submit, LeetCode keeps polling a check URL (`/submissions/detail/<id>/check/`) until the judge is done. The extension reads a copy of each response; LeetCode's own requests and responses are passed through unchanged. Only finished results (`state: "SUCCESS"`) count, and each one is reported once. It also keeps the code that was sent with the Run/Submit, so the explanation is about the code that actually failed. For a Run, the failing case is picked from your test input.
+
+If no network result is seen, the extension falls back to reading the result panel on the page. It does this when a new result heading appears within 30 seconds of a Run/Submit click, after waiting 2.5 seconds for the network result first. Its selectors are in `SELECTORS` (`runButton`, `submitButton`, `resultStatus`, `resultLabels`).
+
+**What you see.**
+
+- **On a failure** (Wrong Answer, Time Limit Exceeded, Memory Limit Exceeded, Runtime Error, Compile Error, Output Limit Exceeded), an orange toast appears next to the Explain button: "❌ Wrong Answer — Why did this fail?". Clicking it opens the panel and explains the failure. The panel's **Why did it fail?** button does the same, and is enabled only while this problem has a failed result.
+- **Under the explanation**, **Show fixed code** returns your code with just that bug fixed, in a code box with Copy.
+- **On an Accepted submission**, a green toast offers the optimal approach (Full walkthrough). It hides itself after 6 seconds.
+- **Moving to another problem** clears the stored result.
+
+**Caching and voice.** Mistake answers are cached by problem + language + status + a hash of the failed code + a hash of the failing input, so the same failure never calls the backend twice. Fixed-code answers are cached the same way. The voice reads them like other answers and skips code blocks.
+
 ## Prompts
 
 Each level has its own prompt, and SQL problems have their own set. All of them use a friendly "senior explaining to a junior" tone, in English or Hinglish. They live in `LEVEL_RULES` in `backend/src/index.js`.
@@ -166,6 +182,19 @@ Each level has its own prompt, and SQL problems have their own set. All of them 
 | Hint | One nudge (a guiding question or an observation) in 2-3 sentences, about 40 words. No code, no strategy, no data structure or algorithm name, no greeting | Same shape, pointing at the one concept to think about (JOIN type, GROUP BY + HAVING, subquery, window function). No query |
 | Approach | The idea and the data structure, no code, under 150 words | The logic step by step in plain words, which tables to combine and how, no query, under 150 words |
 | Full | Idea, step-by-step explanation, time and space complexity, then the complete solution in the selected language with the editor's class/function signature | Idea, clause-by-clause explanation, common mistakes (NULL handling, duplicates, LEFT vs INNER JOIN), then the complete query in the selected dialect |
+
+"Why did it fail?" answers stay under 200 words, never give the full corrected solution (only the changed lines), and depend on the result:
+
+| Result | What the explanation covers |
+| --- | --- |
+| Wrong Answer | Walks through the failing input on your code, points to the line or logic that goes wrong, and how to fix it |
+| SQL Wrong Answer | Why the result rows differ: JOIN type, missing GROUP BY, NULL handling, duplicates or a wrong condition |
+| Time / Memory Limit Exceeded | Your current complexity, why it is too slow (or too big) for the constraints, and the better idea to aim for |
+| Runtime Error | The error in plain words (index out of bounds, null pointer, division by zero, stack overflow...) and which line/case triggers it |
+| Compile Error | The compiler message in simple words and the fix |
+| Output Limit Exceeded | What makes the code produce too much output |
+
+**Show fixed code** (`mistake_fix`) returns one sentence about the change plus your full code with only that bug fixed.
 
 A full walkthrough always ends with the complete code in one code block (under 300 words before it). Pandas gets a full Python function; Shell, Concurrency and JavaScript problems get a full solution in the selected language. If the language could not be detected, the code is Python (or MySQL for SQL problems) and the answer says so.
 

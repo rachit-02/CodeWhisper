@@ -646,3 +646,133 @@
 #cw-panel .cw-resize:hover {
   opacity: 1;
 }
+
+/* ---------- "Why did it fail?" ---------- */
+#cw-panel .cw-mistake-row {
+  flex-shrink: 0;
+  padding: 0 14px 10px;
+}
+
+#cw-panel .cw-mistake {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px dashed var(--cw-border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cw-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#cw-panel .cw-mistake:not(:disabled):hover {
+  border-color: var(--cw-accent);
+}
+
+#cw-panel .cw-mistake:disabled {
+  color: var(--cw-muted);
+  cursor: default;
+  opacity: 0.6;
+}
+
+#cw-panel .cw-mistake.cw-active {
+  border-style: solid;
+  border-color: var(--cw-accent);
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
+  font-weight: 600;
+}
+
+#cw-panel.cw-minimized .cw-mistake-row {
+  display: none;
+}
+
+/* "Show fixed code", under a "Why did it fail?" answer */
+#cw-panel .cw-fix-row {
+  display: none;
+  margin-bottom: 8px;
+}
+
+#cw-panel .cw-fix-row.cw-visible {
+  display: block;
+}
+
+#cw-panel .cw-fix {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--cw-accent);
+  color: var(--cw-on-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#cw-panel .cw-fix:hover {
+  background: var(--cw-accent-hover);
+}
+
+#cw-panel .cw-fix:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+/* ---------- Toast next to the Explain button ---------- */
+#cw-toast {
+  --cw-focus: #1a1a1a;
+  position: fixed;
+  z-index: 2147483646;
+  display: flex;
+  align-items: center;
+  max-width: min(360px, calc(100vw - 16px));
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font: 600 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow: hidden;
+}
+
+#cw-toast.cw-toast-failure {
+  background: #ffa116;
+  color: #1a1a1a;
+}
+
+#cw-toast.cw-toast-success {
+  background: #2cbb5d; /* LeetCode's "Accepted" green */
+  color: #ffffff;
+  --cw-focus: #ffffff;
+}
+
+#cw-toast button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#cw-toast .cw-toast-main {
+  flex: 1;
+  padding: 10px 6px 10px 14px;
+  text-align: left;
+}
+
+#cw-toast .cw-toast-main:hover {
+  text-decoration: underline;
+}
+
+#cw-toast .cw-toast-close {
+  padding: 10px 12px;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.8;
+}
+
+#cw-toast .cw-toast-close:hover {
+  opacity: 1;
+}
+
+#cw-toast button:focus-visible {
+  outline: 2px solid var(--cw-focus);
+  outline-offset: -3px;
+}
