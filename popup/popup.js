@@ -85,11 +85,13 @@
   applySettings(settings);
   cwOnSettingsChanged(applySettings); // changed in a panel or another popup
 
-  // Voices load asynchronously (and the list can change later).
+  // Voices load asynchronously (and the list can change later). Not awaited,
+  // so the rest of the popup works straight away.
   if (cwSpeech.isSupported()) {
-    await cwSpeech.whenVoicesReady();
-    fillVoices();
-    cwSpeech.onVoicesChanged(fillVoices);
+    cwSpeech.whenVoicesReady().then(() => {
+      fillVoices();
+      cwSpeech.onVoicesChanged(fillVoices);
+    });
   } else {
     byId('cw-voice').disabled = true;
   }
@@ -115,6 +117,58 @@
     }
   });
   updateCacheButton();
+
+  // ---------- Own Gemini key (chrome.storage.local, this device only) ----------
+
+  const keyInput = byId('cw-own-key');
+  const keyStatus = (text) => {
+    byId('cw-key-status').textContent = text;
+  };
+  keyInput.value = await cwGetOwnKey();
+  byId('cw-remove-key').disabled = !keyInput.value;
+
+  // Saved as soon as the field changes (on leaving it or pressing Enter).
+  async function saveKey() {
+    const key = keyInput.value.trim();
+    keyInput.value = key;
+    if (key) {
+      await chrome.storage.local.set({ [CW_OWN_KEY_KEY]: key });
+      keyStatus('Saved on this device. Press "Test key" to check it.');
+    } else {
+      await chrome.storage.local.remove(CW_OWN_KEY_KEY);
+      keyStatus("Removed. CodeWhisper's shared key is used again (30 answers a day).");
+    }
+    byId('cw-remove-key').disabled = !key;
+  }
+  keyInput.addEventListener('change', saveKey);
+
+  byId('cw-show-key').addEventListener('click', (event) => {
+    const show = keyInput.type === 'password';
+    keyInput.type = show ? 'text' : 'password';
+    event.target.textContent = show ? 'Hide' : 'Show';
+    event.target.setAttribute('aria-pressed', String(show));
+    event.target.setAttribute('aria-label', show ? 'Hide the key' : 'Show the key');
+  });
+
+  byId('cw-remove-key').addEventListener('click', () => {
+    keyInput.value = '';
+    saveKey();
+  });
+
+  byId('cw-test-key').addEventListener('click', async () => {
+    const key = keyInput.value.trim();
+    if (!key) {
+      keyStatus('Paste a key first.');
+      return;
+    }
+    keyStatus('Testing…');
+    try {
+      const result = await cwCheckOwnKey(key);
+      keyStatus(result.ok ? `✅ This key works.${result.note ? ` ${result.note}` : ''}` : `❌ ${result.error}`);
+    } catch (error) {
+      keyStatus(`❌ ${error.message}`);
+    }
+  });
 
   // ---------- Keyboard shortcuts ----------
 

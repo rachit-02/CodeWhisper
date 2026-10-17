@@ -15,7 +15,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
     cwRequestExplanation(message.payload)
       .then((text) => sendResponse({ ok: true, text }))
-      .catch((error) => sendResponse({ ok: false, error: error.message, timedOut: Boolean(error.timedOut) }))
+      .catch((error) =>
+        sendResponse({
+          ok: false,
+          error: error.message,
+          timedOut: Boolean(error.timedOut),
+          retryable: Boolean(error.retryable),
+          code: error.code || '',
+        })
+      )
       .finally(() => clearInterval(keepAlive));
     return true; // the answer arrives later (asynchronously)
   }

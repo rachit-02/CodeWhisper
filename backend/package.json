@@ -1,6 +1,6 @@
 {
   "name": "codewhisper-backend",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Cloudflare Worker that turns a LeetCode problem into a friendly explanation using Gemini.",

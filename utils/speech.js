@@ -194,7 +194,7 @@ const cwSpeech = (() => {
   function useVoice(next) {
     if (!next || next === voice) return;
     voice = next;
-    console.log(`${LOG_PREFIX} Voice: ${voice.name} (${voice.lang})${voice.localService ? '' : ', online'}`);
+    cwDebug(`Voice: ${voice.name} (${voice.lang})${voice.localService ? '' : ', online'}`);
   }
 
   // ---------- Text ----------
@@ -280,7 +280,7 @@ const cwSpeech = (() => {
       onlineFailed = true;
       silence();
       useVoice(local);
-      console.log(`${LOG_PREFIX} Switched to a local voice and continuing.`);
+      cwDebug('Switched to a local voice and continuing.');
       startSoon(); // repeats the sentence that failed
       return;
     }

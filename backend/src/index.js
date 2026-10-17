@@ -4,8 +4,17 @@
 // the Gemini API for an explanation and returns { text }. The Gemini API key
 // lives only here, as a secret, so it is never shipped inside the extension.
 //
-//   GET  /         -> { ok: true, model }   (open it in a browser to check the deploy)
-//   POST /explain  -> { text }  or  { error }
+//   GET  /           -> { ok: true, model }   (open it in a browser to check the deploy)
+//   POST /explain    -> { text }  or  { error, code? }
+//   POST /check-key  -> { ok, error? }   (tests a user's own Gemini key)
+//
+// Who may use it, and how much:
+// - Only the CodeWhisper extension (ALLOWED_EXTENSION_IDS, see below).
+// - Every install sends an anonymous random ID (X-CodeWhisper-User). Each ID
+//   gets DAILY_LIMIT requests per UTC day on the shared key.
+// - Users can send their own Gemini key (X-Gemini-Key). It is used for that
+//   request only, never stored or logged, and skips the daily limit.
+// - Logs never contain problem text, code, user IDs or keys.
 
 // ---------- Settings you may want to change ----------
 
@@ -42,6 +51,17 @@ const MAX_LENGTHS = {
 
 // Requests bigger than this are rejected before being read (bytes).
 const MAX_BODY_BYTES = 100000;
+
+// Requests per anonymous user per UTC day on the shared Gemini key.
+const DAILY_LIMIT = 30;
+const DAILY_LIMIT_MESSAGE =
+  'Daily limit reached. Add your own free Gemini key in settings for unlimited use, or try again tomorrow.';
+
+// Request headers sent by the extension.
+const USER_HEADER = 'X-CodeWhisper-User'; // anonymous install ID (a random UUID)
+const KEY_HEADER = 'X-Gemini-Key'; // the user's own Gemini key (optional)
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const KEY_PATTERN = /^[\w-]{20,200}$/;
 
 const GEMINI_URL =
   `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
@@ -293,35 +313,47 @@ function buildUserPrompt(input) {
 // ---------- Helpers ----------
 
 // An error whose message is safe to show to the user.
+// `code` (optional) lets the extension react to specific errors, e.g. "daily_limit".
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = '') {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-// Only the extension may call this Worker from a browser. CORS is not real
-// security (other programs can fake the Origin header) - the rate limit
-// below is what protects the Gemini quota.
-function isAllowedOrigin(origin) {
-  return typeof origin === 'string' && origin.startsWith('chrome-extension://');
+// Which extensions may call this Worker. ALLOWED_EXTENSION_IDS is a
+// comma-separated list of extension IDs (your unpacked development copy and
+// the Chrome Web Store copy), set without code changes with:
+//   npx wrangler secret put ALLOWED_EXTENSION_IDS
+// While it is not set, any Chrome extension is accepted (handy while
+// developing). CORS is not real security (other programs can fake the Origin
+// header) - the rate limits are what protect the Gemini quota.
+function isAllowedOrigin(origin, env) {
+  const prefix = 'chrome-extension://';
+  if (typeof origin !== 'string' || !origin.startsWith(prefix)) return false;
+  const ids = String(env.ALLOWED_EXTENSION_IDS || '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return ids.length === 0 || ids.includes(origin.slice(prefix.length));
 }
 
 function corsHeaders(origin) {
-  if (!isAllowedOrigin(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': `Content-Type, ${USER_HEADER}, ${KEY_HEADER}`,
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   };
 }
 
-function json(body, status, origin) {
+// `cors` is corsHeaders(origin) for allowed origins, {} otherwise.
+function json(body, status, cors) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...corsHeaders(origin) },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors },
   });
 }
 
@@ -412,7 +444,8 @@ function describeQuotaError(data) {
   return 'The AI quota is used up for now. Try again in a minute.';
 }
 
-async function askGemini(input, apiKey) {
+// `ownKey`: true when apiKey is the user's own key (changes the error messages).
+async function askGemini(input, apiKey, { ownKey = false } = {}) {
   let response;
   try {
     response = await fetch(GEMINI_URL, {
@@ -429,22 +462,27 @@ async function askGemini(input, apiKey) {
       signal: AbortSignal.timeout(MISTAKE_LEVELS.includes(input.level) ? MISTAKE_GEMINI_TIMEOUT : GEMINI_TIMEOUT),
     });
   } catch (error) {
-    console.error('Gemini request failed:', error);
-    throw new HttpError(504, 'The AI took too long to answer. Please try again.');
+    console.error('Gemini request failed:', error.name);
+    throw new HttpError(504, 'The AI took too long to answer. Please try again.', 'timeout');
   }
 
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    // Full details go to the Worker logs (wrangler tail), not to the user.
-    console.error('Gemini error', response.status, JSON.stringify(data));
+    // Only Google's short error status goes to the Worker logs (wrangler
+    // tail): never the request, which holds the user's problem and code.
+    console.error('Gemini error', response.status, data?.error?.status || '', String(data?.error?.message || '').slice(0, 200));
     if (response.status === 429) {
-      throw new HttpError(429, describeQuotaError(data));
+      const message = describeQuotaError(data);
+      throw new HttpError(429, ownKey ? `Your own Gemini key's quota: ${message}` : message, 'quota');
     }
     if (response.status === 404) {
       throw new HttpError(502, `The AI model "${GEMINI_MODEL}" was not found. Check GEMINI_MODEL in the Worker.`);
     }
     if (response.status === 400 || response.status === 401 || response.status === 403) {
+      if (ownKey) {
+        throw new HttpError(400, 'Google rejected your Gemini API key. Check it in CodeWhisper settings.', 'bad_key');
+      }
       throw new HttpError(502, 'The AI rejected the request. Check the Worker logs and the GEMINI_API_KEY secret.');
     }
     throw new HttpError(502, 'The AI service is having trouble. Please try again.');
@@ -463,7 +501,7 @@ async function askGemini(input, apiKey) {
     .trim();
 
   if (!text) {
-    console.error('Gemini returned no text', JSON.stringify(data));
+    console.error('Gemini returned no text, finish reason:', data?.candidates?.[0]?.finishReason || 'none');
     throw new HttpError(502, 'The AI returned an empty answer. Please try again.');
   }
   return text;
@@ -471,56 +509,175 @@ async function askGemini(input, apiKey) {
 
 // ---------- Request handling ----------
 
-async function handleExplain(request, env) {
-  if (!env.GEMINI_API_KEY) {
-    throw new HttpError(500, 'The backend has no GEMINI_API_KEY. Run: wrangler secret put GEMINI_API_KEY');
+// ---------- Daily limit per user ----------
+//
+// One Durable Object per anonymous user ID counts that user's requests for
+// the current UTC day. It is named by a SHA-256 hash of the ID, so the ID
+// itself is never stored, and it deletes everything at the next UTC midnight.
+// Created automatically on deploy (see [[migrations]] in wrangler.toml).
+
+export class DailyUsage {
+  constructor(ctx) {
+    this.ctx = ctx;
   }
 
-  // Simple rate limit: a fixed number of requests per minute per IP address
-  // (the numbers are set in wrangler.toml).
+  // Body: { action: "take" | "giveBack", limit }. Returns { allowed, count }.
+  async fetch(request) {
+    const { action, limit } = await request.json();
+    const today = new Date().toISOString().slice(0, 10);
+    const usage = (await this.ctx.storage.get('usage')) || { day: today, count: 0 };
+    if (usage.day !== today) {
+      usage.day = today;
+      usage.count = 0;
+    }
+    if (action === 'take') {
+      if (usage.count >= limit) return Response.json({ allowed: false, count: usage.count });
+      usage.count += 1;
+    } else if (action === 'giveBack') {
+      usage.count = Math.max(0, usage.count - 1);
+    }
+    await this.ctx.storage.put('usage', usage);
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(nextUtcMidnight());
+    return Response.json({ allowed: true, count: usage.count });
+  }
+
+  // At midnight: forget this user's count entirely.
+  async alarm() {
+    await this.ctx.storage.deleteAll();
+  }
+}
+
+function nextUtcMidnight() {
+  const date = new Date();
+  date.setUTCHours(24, 0, 0, 0);
+  return date.getTime();
+}
+
+async function sha256(text) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Asks the user's counter to "take" one request or "giveBack" one.
+async function updateUsage(env, userId, action) {
+  const stub = env.DAILY_USAGE.get(env.DAILY_USAGE.idFromName(await sha256(userId)));
+  const response = await stub.fetch('https://daily-usage/', {
+    method: 'POST',
+    body: JSON.stringify({ action, limit: DAILY_LIMIT }),
+  });
+  return response.json();
+}
+
+// ---------- Request handling ----------
+
+// The user's own Gemini key from the request, or '' if none was sent.
+function readOwnKey(request) {
+  const key = (request.headers.get(KEY_HEADER) || '').trim();
+  if (key && !KEY_PATTERN.test(key)) {
+    throw new HttpError(400, 'Your Gemini API key looks wrong. Check it in CodeWhisper settings.', 'bad_key');
+  }
+  return key;
+}
+
+// Per-minute limit per IP address (numbers in wrangler.toml).
+async function checkRateLimit(request, env) {
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   const { success } = await env.RATE_LIMITER.limit({ key: ip });
-  if (!success) {
-    throw new HttpError(429, 'Too many requests. Wait a minute and try again.');
+  if (!success) throw new HttpError(429, 'Too many requests. Wait a minute and try again.', 'rate_limit');
+}
+
+async function handleExplain(request, env) {
+  const ownKey = readOwnKey(request);
+  if (!ownKey && !env.GEMINI_API_KEY) {
+    throw new HttpError(500, 'The backend has no GEMINI_API_KEY. Run: wrangler secret put GEMINI_API_KEY');
   }
+  await checkRateLimit(request, env);
 
   if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) {
     throw new HttpError(413, 'Request is too large.');
   }
   const body = await request.json().catch(() => null);
-  const input = parseInput(body);
+  const input = parseInput(body); // bad requests never count against the daily limit
 
-  return askGemini(input, env.GEMINI_API_KEY);
+  // On the shared key, each user gets DAILY_LIMIT requests a day.
+  let userId = '';
+  if (!ownKey) {
+    userId = request.headers.get(USER_HEADER) || '';
+    if (!UUID_PATTERN.test(userId)) {
+      throw new HttpError(400, 'This copy of CodeWhisper is out of date. Reload or update the extension.');
+    }
+    let usage;
+    try {
+      usage = await updateUsage(env, userId, 'take');
+    } catch (error) {
+      // If the counter itself fails, do not block everyone: let it through.
+      console.error('Daily usage counter unavailable:', error.name);
+      userId = '';
+    }
+    if (usage && !usage.allowed) throw new HttpError(429, DAILY_LIMIT_MESSAGE, 'daily_limit');
+  }
+
+  try {
+    return await askGemini(input, ownKey || env.GEMINI_API_KEY, { ownKey: Boolean(ownKey) });
+  } catch (error) {
+    // Failed answers do not use up the user's daily requests.
+    if (userId) await updateUsage(env, userId, 'giveBack').catch(() => {});
+    throw error;
+  }
+}
+
+// Tests a user's own key without using its quota: asks Google for the
+// model's details, which needs a valid key but generates nothing.
+async function handleCheckKey(request, env) {
+  const key = readOwnKey(request);
+  if (!key) throw new HttpError(400, 'Paste a Gemini API key first.', 'bad_key');
+  await checkRateLimit(request, env);
+  let response;
+  try {
+    response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`, {
+      headers: { 'x-goog-api-key': key },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (error) {
+    throw new HttpError(504, 'Could not reach Google to test the key. Try again.', 'timeout');
+  }
+  if (response.ok || response.status === 404) return { ok: true }; // 404: key fine, model name unknown
+  if (response.status === 429) return { ok: true, note: 'The key works, but its quota is used up right now.' };
+  return { ok: false, error: 'Google rejected this key. Copy it again from Google AI Studio.' };
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
+    const allowed = isAllowedOrigin(origin, env);
+    const cors = allowed ? corsHeaders(origin) : {};
 
     // Health check, handy for testing the deploy in a browser.
     if (request.method === 'GET' && url.pathname === '/') {
-      return json({ ok: true, model: GEMINI_MODEL }, 200, origin);
+      return json({ ok: true, model: GEMINI_MODEL }, 200, cors);
     }
 
-    if (url.pathname !== '/explain') return json({ error: 'Not found.' }, 404, origin);
+    const handlers = { '/explain': handleExplain, '/check-key': handleCheckKey };
+    const handler = handlers[url.pathname];
+    if (!handler) return json({ error: 'Not found.' }, 404, cors);
 
     // Browsers send this "preflight" request before the real POST.
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(origin) });
-    }
-    if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405, origin);
-    if (!isAllowedOrigin(origin)) {
-      return json({ error: 'This API only accepts requests from the CodeWhisper extension.' }, 403, origin);
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405, cors);
+    if (!allowed) {
+      return json({ error: 'This API only accepts requests from the CodeWhisper extension.' }, 403, cors);
     }
 
     try {
-      const text = await handleExplain(request, env);
-      return json({ text }, 200, origin);
+      const result = await handler(request, env);
+      return json(typeof result === 'string' ? { text: result } : result, 200, cors);
     } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status, origin);
-      console.error('Unexpected error:', error);
-      return json({ error: 'Something went wrong on the server.' }, 500, origin);
+      if (error instanceof HttpError) {
+        return json(error.code ? { error: error.message, code: error.code } : { error: error.message }, error.status, cors);
+      }
+      console.error('Unexpected error:', error.name, String(error.message || '').slice(0, 200));
+      return json({ error: 'Something went wrong on the server.' }, 500, cors);
     }
   },
 };

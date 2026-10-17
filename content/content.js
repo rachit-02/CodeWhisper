@@ -988,14 +988,26 @@
     document.getElementById(OUTPUT_ID)?.appendChild(button);
   }
 
-  // The AI did not answer in time: say so calmly and offer to try again.
-  function showRetry(level, options) {
-    setOutput('Taking longer than usual… The AI did not answer in time. This can happen when it is busy.', 'loading');
-    // No animated dots: nothing is loading any more.
-    document.querySelector(`#${OUTPUT_ID} .cw-thinking`)?.remove();
-    document.getElementById(OUTPUT_ID)?.setAttribute('aria-busy', 'false');
+  // Something worth trying again: the AI took too long (no message given),
+  // or `message` explains it (offline, server down). Shows a Retry button.
+  function showRetry(level, options, message = '') {
+    if (message) {
+      setOutput(message, 'error');
+    } else {
+      setOutput('Taking longer than usual… The AI did not answer in time. This can happen when it is busy.', 'loading');
+      // No animated dots: nothing is loading any more.
+      document.querySelector(`#${OUTPUT_ID} .cw-thinking`)?.remove();
+      document.getElementById(OUTPUT_ID)?.setAttribute('aria-busy', 'false');
+    }
     const button = smallButton('cw-refresh', '↻ Retry', 'Try again', () => onLevelClick(level, options));
     document.getElementById(OUTPUT_ID)?.appendChild(button);
+  }
+
+  // The daily limit on the shared key was reached: say where to add an own key.
+  function showDailyLimit(message) {
+    setOutput(message, 'error');
+    const where = el('p', 'cw-help', 'Settings: click the CodeWhisper icon in the Chrome toolbar, then "Use my own Gemini API key".');
+    document.getElementById(OUTPUT_ID)?.appendChild(where);
   }
 
   // Shows the AI's answer with formatting (bold, lists, code boxes), then
@@ -1299,6 +1311,8 @@
     if (!response.ok) {
       const error = new Error(response.error);
       error.timedOut = Boolean(response.timedOut); // the panel then offers Retry
+      error.retryable = Boolean(response.retryable); // offline, server down...
+      error.code = response.code || ''; // e.g. "daily_limit"
       throw error;
     }
     return response.text;
@@ -1445,11 +1459,13 @@
 
       const context = await getProblemContext();
       if (isStale(context.slug)) return;
-      console.log(`${LOG_PREFIX} ${level.label} requested with context:`, context);
+      cwDebug(`${level.label} requested with context:`, context);
 
       if (!context.title && !context.description) {
         throw new Error(
-          'Could not read the problem from this page. Open the Description tab and try again.'
+          'Could not read the problem from this page. Wait for it to finish loading, open the ' +
+            'Description tab and try again. (Premium problems are hidden unless you are logged in ' +
+            'with a Premium account.)'
         );
       }
       if (isMistake && (!failure || failure.slug !== context.slug)) {
@@ -1473,7 +1489,7 @@
         const cachedText = await cwCacheGet(cacheKey);
         if (isStale(context.slug)) return;
         if (cachedText) {
-          console.log(`${LOG_PREFIX} Showing cached answer (${cacheKey}).`);
+          cwDebug(`Showing cached answer (${cacheKey}).`);
           answerLang = lang;
           showAnswer(cachedText, { cached: true });
           return;
@@ -1492,6 +1508,8 @@
       warn(error.message);
       if (error.needsRefresh) showRefreshNeeded(error.message);
       else if (error.timedOut) showRetry(level, { regenerate });
+      else if (error.retryable) showRetry(level, { regenerate }, error.message);
+      else if (error.code === 'daily_limit') showDailyLimit(error.message);
       else setOutput(error.message, 'error');
     } finally {
       // Only the newest request may switch the buttons back on.
@@ -1541,7 +1559,7 @@
     const slug = getProblemSlug();
     if (!slug || !result || !result.status) return;
     if (domWatch) domWatch.done = true; // no need to read the page any more
-    console.log(`${LOG_PREFIX} ${result.kind === 'run' ? 'Run' : 'Submit'} result: ${result.status}`, result);
+    cwDebug(`${result.kind === 'run' ? 'Run' : 'Submit'} result: ${result.status}`, result);
 
     if (FAILURE_STATUSES.includes(result.status)) {
       lastFailure = { ...result, slug };

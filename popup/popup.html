@@ -55,6 +55,26 @@
       <p class="cw-status" id="cw-cache-status" role="status" aria-live="polite"></p>
     </div>
 
+    <!-- Own Gemini key (optional) -->
+    <div class="cw-field">
+      <label class="cw-label" for="cw-own-key">Use my own Gemini API key</label>
+      <div class="cw-key-row">
+        <input type="password" id="cw-own-key" autocomplete="off" spellcheck="false" placeholder="Optional: paste your key">
+        <button type="button" class="cw-small-button" id="cw-show-key" aria-pressed="false" aria-label="Show the key">Show</button>
+      </div>
+      <div class="cw-key-actions">
+        <button type="button" class="cw-button" id="cw-test-key">Test key</button>
+        <button type="button" class="cw-button" id="cw-remove-key">Remove</button>
+      </div>
+      <p class="cw-status" id="cw-key-status" role="status" aria-live="polite"></p>
+      <p class="cw-hint">
+        Without a key, CodeWhisper's shared key allows 30 answers a day. With your own key there is no daily limit.
+        Your key is stored only on this device (never synced). It is sent with your requests to the CodeWhisper
+        server, which passes it to Google and never stores or logs it.
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">How to get a free key</a>
+      </p>
+    </div>
+
     <!-- Keyboard shortcuts -->
     <div class="cw-field">
       <span class="cw-label">Keyboard shortcuts</span>
@@ -65,13 +85,18 @@
 
   <footer class="cw-popup-footer">
     <span id="cw-version"></span>
-    <a href="https://github.com/rachit-02/CodeWhisper" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <span class="cw-footer-links">
+      <a href="https://rachit-02.github.io/CodeWhisper/privacy/" target="_blank" rel="noopener noreferrer">Privacy</a>
+      <a href="https://github.com/rachit-02/CodeWhisper" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </span>
   </footer>
 
+  <script src="../utils/debug.js"></script>
   <script src="../utils/settings.js"></script>
   <script src="../utils/cache.js"></script>
   <script src="../utils/speech.js"></script>
   <script src="../utils/voice-list.js"></script>
+  <script src="../utils/api.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

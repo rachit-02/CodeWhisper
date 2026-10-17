@@ -16,3 +16,19 @@ namespace_id = "1001"
   [ratelimits.simple]
   limit = 10
   period = 60
+
+# Daily limit per user (30 requests per anonymous user per UTC day on the
+# shared key). Counted by one Durable Object per user, available on the free
+# plan. Nothing to create by hand: "npx wrangler deploy" sets it up from the
+# migration below. Used as env.DAILY_USAGE in the Worker.
+[[durable_objects.bindings]]
+name = "DAILY_USAGE"
+class_name = "DailyUsage"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DailyUsage"]
+
+# Which extensions may call the Worker is NOT set here, so it can change
+# without a deploy. Set it (comma-separated extension IDs) with:
+#   npx wrangler secret put ALLOWED_EXTENSION_IDS

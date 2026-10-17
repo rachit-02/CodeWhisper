@@ -232,3 +232,60 @@ select {
 .cw-popup-footer a {
   color: var(--cw-link);
 }
+
+/* Own Gemini key */
+.cw-key-row {
+  display: flex;
+  gap: 4px;
+}
+
+.cw-key-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: 8px;
+  background: var(--cw-surface);
+  color: var(--cw-text);
+  font: 12px/1.4 Consolas, Menlo, Monaco, "Courier New", monospace;
+}
+
+.cw-small-button {
+  padding: 4px 10px;
+  border: 1px solid var(--cw-border-strong);
+  border-radius: 8px;
+  background: var(--cw-surface);
+  color: var(--cw-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cw-small-button:hover {
+  border-color: var(--cw-accent);
+}
+
+.cw-key-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cw-key-actions .cw-button {
+  width: auto;
+  flex: 1;
+}
+
+.cw-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cw-hint a {
+  color: var(--cw-link);
+}
+
+.cw-footer-links {
+  display: flex;
+  gap: 12px;
+}

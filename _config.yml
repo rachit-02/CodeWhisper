@@ -1,0 +1,29 @@
+# GitHub Pages settings (Jekyll). Publishes README.md as the home page and
+# PRIVACY.md at /privacy/:
+#   https://rachit-02.github.io/CodeWhisper/
+#   https://rachit-02.github.io/CodeWhisper/privacy/
+# Turn on in GitHub: Settings -> Pages -> Deploy from a branch -> main, / (root).
+
+title: CodeWhisper
+description: Friendly, spoken explanations for LeetCode problems.
+theme: jekyll-theme-minimal
+
+# The privacy policy gets a short, stable address for the Chrome Web Store.
+defaults:
+  - scope:
+      path: PRIVACY.md
+    values:
+      permalink: /privacy/
+      title: Privacy Policy
+
+# Only the README and the privacy policy belong on the site.
+exclude:
+  - backend
+  - tools
+  - content
+  - utils
+  - popup
+  - dist
+  - STORE_LISTING.md
+  - manifest.json
+  - background.js

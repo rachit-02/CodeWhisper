@@ -776,3 +776,10 @@
   outline: 2px solid var(--cw-focus);
   outline-offset: -3px;
 }
+
+/* Extra help under an error (e.g. where to add an own Gemini key) */
+#cw-output .cw-help {
+  margin: 8px 0 0;
+  color: var(--cw-muted);
+  font-size: 12px;
+}
