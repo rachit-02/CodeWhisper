@@ -9,9 +9,14 @@ importScripts('utils/api.js');
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'CW_EXPLAIN') {
+    // Chrome may stop an idle service worker after about 30 seconds, and a
+    // "Why did it fail?" answer can take longer. Calling any extension API
+    // counts as activity, so do that every 20 seconds while we wait.
+    const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
     cwRequestExplanation(message.payload)
       .then((text) => sendResponse({ ok: true, text }))
-      .catch((error) => sendResponse({ ok: false, error: error.message }));
+      .catch((error) => sendResponse({ ok: false, error: error.message, timedOut: Boolean(error.timedOut) }))
+      .finally(() => clearInterval(keepAlive));
     return true; // the answer arrives later (asynchronously)
   }
 

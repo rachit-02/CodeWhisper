@@ -19,8 +19,10 @@ const THINKING_LEVEL = 'low';
 // too, so it is well above what a 300-word answer plus solution code needs.
 const MAX_OUTPUT_TOKENS = 8192;
 
-// Give up on Gemini after this long (ms).
+// Give up on Gemini after this long (ms). "Why did it fail?" answers
+// (mistake / mistake_fix) need more reasoning, so they get longer.
 const GEMINI_TIMEOUT = 25000;
+const MISTAKE_GEMINI_TIMEOUT = 40000;
 
 // Longest input we forward to Gemini (characters). Longer text is cut off.
 const MAX_LENGTHS = {
@@ -29,10 +31,13 @@ const MAX_LENGTHS = {
   description: 8000,
   schema: 8000,
   code: 12000,
-  // details of a failed run/submission ("Why did this fail?")
-  failureInput: 4000,
-  failureOutput: 2000,
-  failureError: 3000,
+  // Details of a failed run/submission ("Why did this fail?"). The extension
+  // already shortens these to about 500 characters; this is a second safety
+  // net so a huge test case can never slow Gemini down.
+  failureInput: 1500,
+  failureOutput: 1000,
+  failureError: 2000,
+  failureConstraints: 1500,
 };
 
 // Requests bigger than this are rejected before being read (bytes).
@@ -245,7 +250,13 @@ function buildMistakeRule(input) {
 function describeFailure(failure) {
   const tests = failure.total ? ` (passed ${failure.passed} of ${failure.total} test cases)` : '';
   const parts = [`Result: ${failure.status}${tests}`];
-  if (failure.input) parts.push(`Failing input:\n${failure.input}`);
+  if (failure.input) {
+    // For time/memory limits only the input's size is sent: the cause is
+    // the complexity, not a particular value.
+    const sizeOnly = failure.status === 'Time Limit Exceeded' || failure.status === 'Memory Limit Exceeded';
+    parts.push(`${sizeOnly ? 'Size of the input that was too slow' : 'Failing input'}:\n${failure.input}`);
+  }
+  if (failure.constraints) parts.push(`Constraints from the problem:\n${failure.constraints}`);
   if (failure.expected) parts.push(`Expected output:\n${failure.expected}`);
   if (failure.output) parts.push(`My output:\n${failure.output}`);
   if (failure.stdout) parts.push(`What my code printed (stdout):\n${failure.stdout}`);
@@ -359,13 +370,19 @@ function parseFailure(failure) {
     throw new HttpError(400, `failure.status must be one of: ${FAILURE_STATUSES.join(', ')}.`);
   }
   const count = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+  // Like clean(), but says so when text was cut, so the AI knows it is partial.
+  const clip = (value, maxLength) => {
+    const text = clean(value, Infinity);
+    return text.length > maxLength ? `${text.slice(0, maxLength)}… [truncated, ${text.length} characters in total]` : text;
+  };
   return {
     status: failure.status,
-    input: clean(failure.input, MAX_LENGTHS.failureInput),
-    expected: clean(failure.expected, MAX_LENGTHS.failureOutput),
-    output: clean(failure.output, MAX_LENGTHS.failureOutput),
-    stdout: clean(failure.stdout, MAX_LENGTHS.failureOutput),
-    error: clean(failure.error, MAX_LENGTHS.failureError),
+    input: clip(failure.input, MAX_LENGTHS.failureInput),
+    expected: clip(failure.expected, MAX_LENGTHS.failureOutput),
+    output: clip(failure.output, MAX_LENGTHS.failureOutput),
+    stdout: clip(failure.stdout, MAX_LENGTHS.failureOutput),
+    error: clip(failure.error, MAX_LENGTHS.failureError),
+    constraints: clip(failure.constraints, MAX_LENGTHS.failureConstraints),
     passed: count(failure.passed),
     total: count(failure.total),
   };
@@ -409,7 +426,7 @@ async function askGemini(input, apiKey) {
           thinkingConfig: { thinkingLevel: THINKING_LEVEL },
         },
       }),
-      signal: AbortSignal.timeout(GEMINI_TIMEOUT),
+      signal: AbortSignal.timeout(MISTAKE_LEVELS.includes(input.level) ? MISTAKE_GEMINI_TIMEOUT : GEMINI_TIMEOUT),
     });
   } catch (error) {
     console.error('Gemini request failed:', error);

@@ -988,6 +988,16 @@
     document.getElementById(OUTPUT_ID)?.appendChild(button);
   }
 
+  // The AI did not answer in time: say so calmly and offer to try again.
+  function showRetry(level, options) {
+    setOutput('Taking longer than usual… The AI did not answer in time. This can happen when it is busy.', 'loading');
+    // No animated dots: nothing is loading any more.
+    document.querySelector(`#${OUTPUT_ID} .cw-thinking`)?.remove();
+    document.getElementById(OUTPUT_ID)?.setAttribute('aria-busy', 'false');
+    const button = smallButton('cw-refresh', '↻ Retry', 'Try again', () => onLevelClick(level, options));
+    document.getElementById(OUTPUT_ID)?.appendChild(button);
+  }
+
   // Shows the AI's answer with formatting (bold, lists, code boxes), then
   // reads it aloud if auto-play is on. cwRenderAnswer lives in
   // content/render.js and never inserts raw HTML.
@@ -1277,10 +1287,7 @@
       level: level.id,
       lang,
     };
-    if (failure) {
-      const { status, input, expected, output, stdout, error, passed, total } = failure;
-      payload.failure = { status, input, expected, output, stdout, error, passed, total };
-    }
+    if (failure) payload.failure = failureForAi(failure, context);
     let response;
     try {
       response = await chrome.runtime.sendMessage({ type: 'CW_EXPLAIN', payload });
@@ -1289,8 +1296,117 @@
       throw refreshNeededError();
     }
     if (!response) throw new Error('No answer from the extension. Reload it in chrome://extensions.');
-    if (!response.ok) throw new Error(response.error);
+    if (!response.ok) {
+      const error = new Error(response.error);
+      error.timedOut = Boolean(response.timedOut); // the panel then offers Retry
+      throw error;
+    }
     return response.text;
+  }
+
+  // ---------- Keeping failure details small ----------
+  //
+  // A failing test case can be huge (e.g. an array of 100000 numbers).
+  // Sending it all only slows the AI down, so each field is cut to about
+  // FAILURE_FIELD_LIMIT characters, with a size summary where values were left out.
+
+  const FAILURE_FIELD_LIMIT = 500; // characters per failure field sent to the AI
+  const PREVIEW_LENGTH = 120; // a long line keeps this much of its start as a preview
+  const SHORT_VALUE = 20; // for time/memory limits, values up to this length are kept
+
+  // The failure as sent to the backend. For Time/Memory Limit Exceeded only
+  // the input's size is sent, plus the problem's constraints: the cause is
+  // the complexity, not a particular value.
+  function failureForAi(failure, context) {
+    const sizeOnly = failure.status === 'Time Limit Exceeded' || failure.status === 'Memory Limit Exceeded';
+    return {
+      status: failure.status,
+      input: sizeOnly ? describeInputSize(failure.input) : shortenForAi(failure.input),
+      expected: shortenForAi(failure.expected),
+      output: shortenForAi(failure.output),
+      stdout: shortenForAi(failure.stdout),
+      error: shortenForAi(failure.error),
+      passed: failure.passed,
+      total: failure.total,
+      constraints: sizeOnly ? readConstraints(context.description) : '',
+    };
+  }
+
+  // Short text is kept. A long line becomes its start plus a summary, e.g.
+  // "[3,1,4,1,5,9,2,6,…] [array of 100000 numbers, truncated]".
+  function shortenForAi(text) {
+    if (!text || text.length <= FAILURE_FIELD_LIMIT) return text || '';
+    const lines = text.split('\n').map((line) =>
+      line.length <= PREVIEW_LENGTH ? line : `${line.slice(0, PREVIEW_LENGTH)}… [${describeSize(line)}, truncated]`
+    );
+    const shortened = lines.join('\n');
+    if (shortened.length <= FAILURE_FIELD_LIMIT) return shortened;
+    return `${shortened.slice(0, FAILURE_FIELD_LIMIT)}… [${text.length} characters in total, truncated]`;
+  }
+
+  // Only the size of each input line: arrays become "[array of N numbers]",
+  // short values (like a target number) are kept, long ones become their length.
+  function describeInputSize(text) {
+    if (!text) return '';
+    return text
+      .split('\n')
+      .map((line) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('[') || trimmed.length > SHORT_VALUE) return `[${describeSize(trimmed)}]`;
+        return trimmed;
+      })
+      .join('\n')
+      .slice(0, FAILURE_FIELD_LIMIT);
+  }
+
+  // "array of 100000 numbers", "array of 3 arrays", or "text of 5000 characters".
+  function describeSize(line) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[')) {
+      const { count, kind, complete } = countArrayItems(trimmed);
+      // An array that was already cut off somewhere is at least this long.
+      return `array of ${complete ? '' : 'at least '}${count} ${kind}`;
+    }
+    return `text of ${trimmed.length} characters`;
+  }
+
+  // Counts the top-level items of an array written like JSON ("[1,2,[3,4]]"
+  // has 3), says what the first one is (numbers, strings, arrays...) and
+  // whether the array is complete (its closing bracket was found).
+  function countArrayItems(text) {
+    let depth = 0;
+    let commas = 0;
+    let inString = false;
+    let first = ''; // first character of the first item
+    let complete = false;
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if (inString) {
+        if (char === '\\') i++; // skip the escaped character
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (depth === 1 && !first && !/[\s,\]]/.test(char)) first = char;
+      if (char === '"') inString = true;
+      else if (char === '[' || char === '{') depth++;
+      else if (char === ']' || char === '}') {
+        depth--;
+        if (depth === 0) {
+          complete = true;
+          break;
+        }
+      } else if (char === ',' && depth === 1) commas++;
+    }
+    const count = first ? commas + 1 : 0;
+    const kind =
+      first === '[' ? 'arrays' : first === '"' ? 'strings' : first === '{' ? 'objects' : /[-\d.]/.test(first) ? 'numbers' : 'items';
+    return { count, kind, complete };
+  }
+
+  // The "Constraints:" part of the problem statement (input sizes), or ''.
+  function readConstraints(description) {
+    const match = /(?:^|\n)\s*Constraints:?\s*\n([\s\S]*?)(?:\n\s*(?:Follow[- ]?up|Note)\b|$)/i.exec(description || '');
+    return match ? match[1].replace(/\n\s*\n/g, '\n').trim().slice(0, 800) : '';
   }
 
   // Shows the answer for a level (or for "Why did it fail?" / "Show fixed
@@ -1375,6 +1491,7 @@
       if (request !== latestRequest) return;
       warn(error.message);
       if (error.needsRefresh) showRefreshNeeded(error.message);
+      else if (error.timedOut) showRetry(level, { regenerate });
       else setOutput(error.message, 'error');
     } finally {
       // Only the newest request may switch the buttons back on.

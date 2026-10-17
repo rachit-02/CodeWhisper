@@ -121,17 +121,21 @@
   const RESULT_TYPE = 'CW_RESULT';
   const CHECK_URL = /\/submissions\/detail\/([^/?#]+)\/check\/?/;
   const SEND_URL = /\/problems\/[^/]+\/(submit|interpret_solution)\/?/;
-  const MAX_FIELD = 4000; // keep messages small: long inputs are cut
+  const MAX_FIELD = 4000; // keep messages small: long outputs/errors are cut
+  // The failing input is passed on whole (up to this size) so content.js can
+  // tell its real size, e.g. "array of 100000 numbers". content.js shortens
+  // it before anything is sent to the AI.
+  const MAX_INPUT = 1000000;
 
   // The last code sent with Run and with Submit: { code, lang, dataInput }.
   const sent = { run: null, submit: null };
   // Check ids already reported (LeetCode polls the same id several times).
   const reported = new Set();
 
-  const text = (value) => {
+  const text = (value, max = MAX_FIELD) => {
     if (value === undefined || value === null) return '';
     const string = Array.isArray(value) ? value.join('\n') : String(value);
-    return string.slice(0, MAX_FIELD);
+    return string.slice(0, max);
   };
   const count = (value) => (Number.isInteger(value) ? value : null);
 
@@ -152,9 +156,9 @@
   function testCaseInput(dataInput, total, index) {
     if (!dataInput) return '';
     const lines = dataInput.split('\n');
-    if (!total || lines.length % total !== 0) return text(dataInput);
+    if (!total || lines.length % total !== 0) return text(dataInput, MAX_INPUT);
     const perCase = lines.length / total;
-    return text(lines.slice(index * perCase, (index + 1) * perCase).join('\n'));
+    return text(lines.slice(index * perCase, (index + 1) * perCase).join('\n'), MAX_INPUT);
   }
 
   // Turns LeetCode's check response into the result content.js expects.
@@ -166,7 +170,7 @@
       status: text(data.status_msg),
       passed: count(data.total_correct),
       total: count(data.total_testcases),
-      input: text(data.last_testcase || data.input_formatted || data.input),
+      input: text(data.last_testcase || data.input_formatted || data.input, MAX_INPUT),
       expected: text(data.expected_output),
       output: text(data.code_output),
       stdout: text(data.std_output),
@@ -191,7 +195,7 @@
         result.output = text(outputs[failing]);
         result.stdout = text((data.std_output_list || [])[failing]);
       } else if (!result.input) {
-        result.input = text(code.dataInput);
+        result.input = text(code.dataInput, MAX_INPUT);
       }
     }
     return result;

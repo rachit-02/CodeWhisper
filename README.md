@@ -171,6 +171,12 @@ If no network result is seen, the extension falls back to reading the result pan
 - **On an Accepted submission**, a green toast offers the optimal approach (Full walkthrough). It hides itself after 6 seconds.
 - **Moving to another problem** clears the stored result.
 
+**Keeping requests small and fast.** A failing test case can be huge (e.g. 100000 numbers).
+- **Wrong Answer and the other statuses:** before anything is sent, the input, expected output, your output and stdout are cut to about 500 characters each. A long line keeps a short preview plus a summary, e.g. `[array of 100000 numbers, truncated]`.
+- **Time Limit Exceeded and Memory Limit Exceeded:** no values are sent at all, only the input's size (e.g. `[array of 100000 numbers]`) plus the problem's constraints, because the cause is the complexity, not a value.
+- **Worker caps:** the Worker also caps these fields (`MAX_LENGTHS`) as a second safety net.
+- **Timeouts:** the two mistake modes get a 40 second Gemini timeout instead of 25 seconds. If the AI still does not answer in time, the panel shows "Taking longer than usual…" with a **Retry** button.
+
 **Caching and voice.** Mistake answers are cached by problem + language + status + a hash of the failed code + a hash of the failing input, so the same failure never calls the backend twice. Fixed-code answers are cached the same way. The voice reads them like other answers and skips code blocks.
 
 ## Prompts
